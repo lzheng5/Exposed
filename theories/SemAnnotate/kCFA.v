@@ -859,6 +859,7 @@ Qed.
 
 (* Invariants for Variable Binding *)
 (* `cflows` specialised to the value set of variable `x`. *)
+(* TODO: refactoring the param order *)
 Definition cbinding (c : color) (A : analysis_result) (x : var) (δ : acalls) (v : clval) : Prop :=
   cflows c A (ai_env A (x, δ)) v.
 
@@ -1790,3 +1791,103 @@ Proof.
     + fcrush.
     + eapply cbstep_approx_int_handover_aux; eauto.
 Qed.
+
+(* Cross-semantics Logical Relations *)
+Section LRBase.
+
+  Variable θ : analysis_context.
+  Hypothesis θ_escape_ok : analysis_context_escape_ok θ.
+
+  Definition R' (P : nat -> wval -> clval -> Prop) (i : nat) (r1 : res) (r2 : cres) :=
+    match r1, r2 with
+    | OOT, COOT => True
+    | Res v1, CRes v2 => P i v1 v2
+    | _, _ => False
+    end.
+
+  Definition E' (P : nat -> wval -> clval -> Prop) (A : analysis_result) (c : color) (bdr : bool) (i : nat) (ρ1 : env) (δ : calls) (β2 : abenv) (ρ2 : cenv) (e : exp) (Rs : avals) : Prop :=
+    forall j1 r1,
+      j1 <= i ->
+      bstep_fuel ρ1 e j1 r1 ->
+      exists j2 r2 I2,
+        cbstep_fuel A c bdr δ β2 ρ2 e j2 Rs r2 I2 /\
+          R' P (i - j1) r1 r2.
+
+  Definition color_eqb := Nat.eqb.
+
+  Fixpoint V (i : nat) (wv : wval) (cv : clval) {struct i} : Prop :=
+    wf_val wv /\
+      wf_cval θ cv /\
+      match wv, cv with
+      | TAG _ l1 v1, CTAG _ A2 (c2, l2) v2 =>
+          l1 = l2 /\
+            match v1, v2 with
+              (*
+            | Vconstr t1 vs1, CVconstr t2 vs2 =>
+                t1 = t2 /\
+                  length vs1 = length vs2 /\
+
+                  (* the fields invariants, w.r.t. the defining unit *)
+                  Forall (approx_vals (ai_fld A2 l2)) vs2 /\
+                  Forall (cescaped c2) vs2 /\
+                  Forall (cflows c2 A2 (ai_fld A2 l2)) vs2 /\
+
+                  match i with
+                  | 0 => True
+                  | S i0 => Forall2 (V i0) vs1 vs2
+                  end
+               *)
+
+            | Vfun f1 ρ1 xs1 e1, CVfun f2 β2 ρ2 xs2 e2 =>
+                f1 = f2 /\ xs1 = xs2 /\ e1 = e2 /\
+
+                  match i with
+                  | 0 => True
+                  | S i0 =>
+                      forall (bdr : bool) (δ : calls) j c vs1 vs2 ρ3 ρ4,
+                        j <= i0 ->
+                        Forall2 (V (i0 - (i0 - j))) vs1 vs2 ->
+                        set_lists xs1 vs1 (M.set f1 (Tag l1 (Vfun f1 ρ1 xs1 e1)) ρ1) = Some ρ3 ->
+                        set_lists xs2 vs2 (M.set f2 (CTag A2 c2 l2 (CVfun f2 β2 ρ2 xs2 e2)) ρ2) = Some ρ4 ->
+
+                        (* construct new callee context with respect to [c2] *)
+                        let δ' := push (if color_eqb c2 c then l2 else l_top_elim) (acalls_of c2 δ) in
+
+                        (* Invariants for the closure itself *)
+                        (* 1. the closure is recorded at its defining unit *)
+                        (AVfun l2 f2 β2 xs2 e2 \in ai_env A2 (f2, δ')) ->
+
+                        (* 2. approximation *)
+                        approx_vals (ai_env A2 (f2, δ')) cv ->
+                        approx_env (fun_fv f2 xs2 e2) (ai_env A2) β2 ρ2 ->
+
+                        (* 3. the closure environment invariants, at its free variables *)
+                        cescaped_env c2 (fun_fv f2 xs2 e2) ρ2 ->
+                        cbinding_env c2 A2 (fun_fv f2 xs2 e2) β2 ρ2 ->
+
+                        (* 4. invariants for closures that may cross the program boundary *)
+                        (if bdr then AVfun l2 f2 β2 xs2 e2 \in ai_esc A2 else True) ->
+
+                        (* Invariants for the arguments *)
+                        (* 1. invariants for escaped values and variable bindings *)
+                        Forall (cescaped c2) vs2 ->
+                        Forall2 (fun x v => cbinding c2 A2 x δ' v) xs2 vs2 ->
+
+                        (* 2. invariants for coloring *)
+                        (* internal call: the arguments flow to the parameters should be internal *)
+                        (c2 = c -> Forall2 (fun x v => approx_vals (ai_env A2 (x, δ')) v) xs2 vs2) ->
+                        (* foreign call: the closure has escaped its unit *)
+                        (c2 <> c -> AVfun l2 f2 β2 xs2 e2 \in ai_esc A2) ->
+
+                        E' V A2 c2 bdr (i0 - (i0 - j)) ρ3
+                          (push (c2, l2) δ) (abenv_set_list xs2 δ' (M.set f2 δ' β2))
+                          ρ4 e1 (ai_ret A2 (l2, δ'))
+                  end
+
+            | _, _ => False
+            end
+      end.
+
+  Definition R := (R' V).
+
+  Definition E := (E' V).
