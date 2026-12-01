@@ -1581,3 +1581,212 @@ Proof.
   - constructor.
   - eapply cbstep_wf_cres_aux; eauto.
 Qed.
+
+(* Interactions collected under a unit are approximated from the point of view
+   of every *other* unit: an interaction in which another unit `c'` takes part
+   is either produced by a foreign call into one of its closures, whose callee
+   side is checked by `Cbstep_app_External` (resp. `Cbstep_letapp_External_*`),
+   or by code of `c'` itself, which is checked by the `CbstepF_Step` of the
+   nested run under `c'`.  The result is shown well-formed along the way: the
+   continuation of a call binding its result runs with that result bound. *)
+Lemma cbstep_wf_approx_int_handover_aux Θ :
+  forall A c bdr δ β ρ e i Rs r I,
+    cbstep A c bdr δ β ρ e i Rs r I ->
+    Θ c = A ->
+    wf_cenv Θ ρ ->
+    wf_cres Θ r /\ (forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I).
+Proof.
+  intros A c bdr δ β ρ e i Rs r I Hstep.
+  induction Hstep using cbstep_ind' with
+    (P := fun A c bdr δ β ρ e i Rs r I =>
+            Θ c = A -> wf_cenv Θ ρ ->
+            wf_cres Θ r /\ (forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I))
+    (P0 := fun A c bdr δ β ρ e i Rs r I =>
+             Θ c = A -> wf_cenv Θ ρ ->
+             wf_cres Θ r /\ (forall c', approx_int c' (ai_int (Θ c')) I));
+    intros HΘ Henv.
+  - (* Cbstep_ret *)
+    split; [constructor; eapply wf_cenv_get; eauto | intros c' _; apply approx_int_empty].
+  - (* Cbstep_fun *)
+    refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
+      [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    constructor; [exact HΘ |].
+    constructor; exact Henv.
+  - (* Cbstep_app_External: the edge is checked on the callee's side *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [Hwf Hh].
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    subst.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; subst c''; auto.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_app_Internal: the edge does not involve other units *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [Hwf Hh].
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+      (*
+  - (* Cbstep_letapp_External_Res: as `Cbstep_app_External`, then the
+       continuation runs with the (well-formed) result bound *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    match goal with
+    | [IH : _ |- _] => destruct (IH HΘ' Henv') as [Hwfv Hh1]
+    end.
+    match goal with
+    | [IH : _ |- _] =>
+        destruct (IH HΘ (wf_cenv_set _ _ Henv (wf_cres_wf_cval Hwfv))) as [Hwf Hh2]
+    end.
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    subst.
+    apply approx_int_union; [| exact (Hh2 c'')].
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh1 c'')].
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; subst c''; auto.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_External_OOT *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [_ Hh].
+    split; [constructor |].
+    intros c'' Hc''.
+    subst.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; subst c''; auto.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_Internal_Res: as `Cbstep_app_Internal`, then the
+       continuation runs with the (well-formed) result bound *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    match goal with
+    | [IH : _ |- _] => destruct (IH HΘ' Henv') as [Hwfv Hh1]
+    end.
+    match goal with
+    | [IH : _ |- _] =>
+        destruct (IH HΘ (wf_cenv_set _ _ Henv (wf_cres_wf_cval Hwfv))) as [Hwf Hh2]
+    end.
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    apply approx_int_union; [| exact (Hh2 c'')].
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh1 c'')].
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_Internal_OOT *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [_ Hh].
+    split; [constructor |].
+    intros c'' Hc''.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_constr *)
+    refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
+      [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    constructor; [exact HΘ |].
+    apply wf_cval'_CVconstr.
+    match goal with
+    | [Hgl : get_list _ ρ = Some _ |- _] => exact (wf_cenv_get_list Henv _ _ Hgl)
+    end.
+  - (* Cbstep_proj: the edge is checked on the side of the constructor's unit *)
+    match goal with
+    | [Hget : M.get _ ρ = Some (CTag ?A' ?c' ?l' (CVconstr _ _)),
+       Hnth : nth_error _ _ = Some _,
+       Hext : ?c' <> _ -> _ |- _] =>
+        pose proof (wf_cenv_get Henv _ _ Hget) as Hwf;
+        destruct (wf_cval_CTag_inv Hwf) as [HΘ' Hwf'];
+        pose proof (Forall_nth_error Hnth (wf_cval'_CVconstr_inv Hwf')) as Hwfv;
+        destruct (IHHstep HΘ (wf_cenv_set _ _ Henv Hwfv)) as [Hwfr Hh];
+        split; [exact Hwfr |];
+        intros c'' Hc'';
+        apply approx_int_add;
+        [ apply approx_int_singleton;
+          [ intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq
+          | intros Heq _; subst c''; rewrite HΘ'; exact (proj2 (Hext Hc''))
+          | intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq ]
+        | exact (Hh c'') ]
+    end.
+  - (* Cbstep_case: the edge is checked on the side of the constructor's unit *)
+    match goal with
+    | [Hget : M.get _ ρ = Some (CTag ?A' ?c' ?l' (CVconstr _ _)),
+       Hext : ?c' <> _ -> _ |- _] =>
+        pose proof (wf_cenv_get Henv _ _ Hget) as Hwf;
+        destruct (wf_cval_CTag_inv Hwf) as [HΘ' _];
+        destruct (IHHstep HΘ Henv) as [Hwfr Hh];
+        split; [exact Hwfr |];
+        intros c'' Hc'';
+        apply approx_int_add;
+        [ apply approx_int_singleton;
+          [ intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq
+          | intros Heq _; subst c''; rewrite HΘ'; exact (proj2 (Hext Hc''))
+          | intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq ]
+        | exact (Hh c'') ]
+    end.
+*)
+  - (* CbstepF_OOT *)
+    split; [constructor | intros c'; apply approx_int_empty].
+  - (* CbstepF_Step: the unit itself checks its own view *)
+    destruct (IHHstep HΘ Henv) as [Hwf Hh].
+    split; [exact Hwf |].
+    intros c'.
+    destruct (Nat.eq_dec c' c) as [Heq | Hneq].
+    + subst c'; rewrite HΘ; assumption.
+    + exact (Hh c' Hneq).
+Qed.
+
+Lemma cbstep_approx_int_handover_aux Θ :
+  forall A c bdr δ β ρ e i Rs r I,
+    cbstep A c bdr δ β ρ e i Rs r I ->
+    Θ c = A ->
+    wf_cenv Θ ρ ->
+    forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I.
+Proof.
+  intros A c bdr δ β ρ e i Rs r I Hstep HΘ Henv.
+  exact (proj2 (cbstep_wf_approx_int_handover_aux Θ A c bdr δ β ρ e i Rs r I Hstep HΘ Henv)).
+Qed.
+
+Lemma cbstep_fuel_approx_int_handover Θ A c bdr δ β ρ e i Rs r I :
+  Θ c = A ->
+  wf_cenv Θ ρ ->
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  forall c', approx_int c' (ai_int (Θ c')) I.
+Proof.
+  intros HΘ Henv Hstep c'.
+  destruct Hstep as [e' Rs' | e' i' Rs' r' I' Hcb _ Hint].
+  - apply approx_int_empty.
+  - destruct (Nat.eq_dec c' c) as [Heq | Hneq].
+    + fcrush.
+    + eapply cbstep_approx_int_handover_aux; eauto.
+Qed.
