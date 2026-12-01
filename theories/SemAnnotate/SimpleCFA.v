@@ -9,7 +9,7 @@ From Hammer Require Import Hammer Tactics Reflect.
 From Common Require Import Util.
 From SemAnnotate Require Import LabeledANF.
 
-(* A Simple Value Set Analysis *)
+(* A Simple Value Set Analysis / 0CFA *)
 (* Please note that everything related to the analysis is *static*. *)
 
 (* --------------------------------------------------------------- *)
@@ -1833,13 +1833,12 @@ Section LRBase.
 
             | Vfun f1 ρ1 xs1 e1, CVfun f2 ρ2 xs2 e2 =>
                 f1 = f2 /\ xs1 = xs2 /\ e1 = e2 /\
-                  approx_vals (ai_env A2 f2) cv /\
 
                   (* the closure is recorded at its defining unit *)
                   (AVfun l2 f2 xs2 e2 \in ai_env A2 f2) /\
-                  approx_env (fun_fv f2 xs2 e2) (ai_env A2) ρ2 /\
 
                   (* the closure environment invariants, at its free variables *)
+                  approx_env (fun_fv f2 xs2 e2) (ai_env A2) ρ2 /\
                   cescaped_env c2 (fun_fv f2 xs2 e2) ρ2 /\
                   cbinding_env c2 A2 (fun_fv f2 xs2 e2) ρ2 /\
 
@@ -1856,10 +1855,7 @@ Section LRBase.
                         Forall (cescaped c2) vs2 ->
                         Forall2 (cbinding c2 A2) xs2 vs2 ->
 
-                        (* invariants for coloring *)
-                        (* internal call: the arguments flow to the parameters should be internal *)
-                        (c2 = c -> Forall2 (fun x v => approx_vals (ai_env A2 x) v) xs2 vs2) ->
-                        (* foreign call: the closure has escaped its unit *)
+                        (* invariants for foreign call: the closure has escaped its unit *)
                         (c2 <> c -> AVfun l2 f2 xs2 e2 \in ai_esc A2) ->
 
                         (* invariants for closures that may cross the program boundary *)
@@ -2169,11 +2165,11 @@ Section LRBase.
       destruct j as [| j]; simpl;
       refine (conj Hwf1 (conj Hwf2 (conj Hl _))).
     - (* closure, down to 0 *)
-      destruct HV as [Hf [Hxs [He [Havs [Hsite [Haenv [Hesc [Hloc _]]]]]]]].
-      exact (conj Hf (conj Hxs (conj He (conj Havs (conj Hsite (conj Haenv (conj Hesc (conj Hloc I)))))))).
+      destruct HV as [Hf [Hxs [He [Hsite [Haenv [Hesc [Hloc _]]]]]]].
+      exact (conj Hf (conj Hxs (conj He (conj Hsite (conj Haenv (conj Hesc (conj Hloc I))))))).
     - (* closure *)
-      destruct HV as [Hf [Hxs [He [Havs [Hsite [Haenv [Hesc [Hloc HV]]]]]]]].
-      refine (conj Hf (conj Hxs (conj He (conj Havs (conj Hsite (conj Haenv (conj Hesc (conj Hloc _)))))))).
+      destruct HV as [Hf [Hxs [He [Hsite [Haenv [Hesc [Hloc HV]]]]]]].
+      refine (conj Hf (conj Hxs (conj He (conj Hsite (conj Haenv (conj Hesc (conj Hloc _))))))).
       intros bdr j0 c vs1 vs2 ρ3 ρ4 Hj0.
       rewrite (normalize_step j j0 Hj0).
       specialize (HV bdr j0 c vs1 vs2 ρ3 ρ4 ltac:(lia)).
@@ -2198,6 +2194,54 @@ Section LRBase.
     induction H; simpl; intros; auto.
     constructor; eauto.
     eapply V_mono; eauto.
+  Qed.
+
+  (* Approximation Lemmas *)
+  (* A related value is approximated by its own allocation site: a closure
+     carries the approximation of its captured environment, and a constructor
+     is approximated by its site alone. *)
+  Lemma V_approx_val_self {i v1 A2 c2 l2 w2} :
+    V i v1 (CTag A2 c2 l2 w2) ->
+    approx_val (aval_of l2 w2) (CTag A2 c2 l2 w2).
+  Proof.
+    intros HV.
+    apply Approx_TAG; [destruct w2; reflexivity |].
+    destruct v1 as [l1 w1].
+    unfold CTag in HV.
+    destruct i as [| i]; simpl in HV; destruct HV as [_ [_ [_ HV]]];
+      destruct w1 as [f1 ρ1 xs1 e1 | t1 vs1];
+      destruct w2 as [f2 ρ2 xs2 e2 | t2 vs2];
+      simpl in HV; try contradiction; simpl; constructor;
+      destruct HV as [_ [_ [_ [_ [Haenv _]]]]]; exact Haenv.
+  Qed.
+
+  (* A related value that flows into `avs` is approximated in `avs`: either by
+     its own allocation site, or by `AVtop`. *)
+  Lemma V_cflows_approx_vals {i v1 v2 c A avs} :
+    V i v1 v2 ->
+    cflows c A avs v2 ->
+    approx_vals avs v2.
+  Proof.
+    intros HV Hfl.
+    destruct v2 as [A2 [c2 l2] w2].
+    unfold cflows in Hfl; destruct Hfl as [Hown Hforeign].
+    destruct (Nat.eq_dec c2 c) as [Heq | Hneq].
+    - destruct (Hown Heq) as [Hin | [_ Htop]].
+      + exists (aval_of l2 w2); split; [exact Hin | exact (V_approx_val_self HV)].
+      + exists AVtop; split; [exact Htop | constructor].
+    - exists AVtop; split; [exact (Hforeign Hneq) | constructor].
+  Qed.
+
+  Lemma V_cbinding_approx_vals_list {i c A xs vs1 vs2} :
+    Forall2 (V i) vs1 vs2 ->
+    Forall2 (cbinding c A) xs vs2 ->
+    Forall2 (fun x v => approx_vals (ai_env A x) v) xs vs2.
+  Proof.
+    intros HVs Hb.
+    revert vs1 HVs.
+    induction Hb as [| x v xs vs Hx Hb IH]; intros vs1 HVs; [constructor |].
+    inv HVs.
+    constructor; [eapply V_cflows_approx_vals; [eassumption | exact Hx] | eapply IH; eauto].
   Qed.
 
   (* Constructor Lemmas *)
@@ -2386,10 +2430,7 @@ Section Compat.
       + eauto using cescaped_defining.
       + unfold cbinding, cflows, aval_of; simpl.
         split; intros; fcrush.
-      + destruct (Nat.eq_dec c0 c); try auto.
-        eapply set_lists_approx_top; eauto.
-        edestruct Hesc as [_ [Hesc_fun _]]; eauto.
-        eapply Hesc_fun; eauto.
+      + eapply V_cbinding_approx_vals_list; eauto.
       + eapply Included_refl; eauto.
   Qed.
 
@@ -2622,9 +2663,10 @@ Section Compat.
       destruct i.
       inv H0.
       rename w into v.
+      pose proof HV as HV'.
       destruct fv2; destruct c1; destruct c2; simpl in HV; invc.
       2 : { fcrush. }
-      destruct HV as [Hwf1 [Hwf2 [Heql [Heqf [Heqxs [Heqe [Havs [Hsite [Haenv [Hesc_t [Hloc_t HV]]]]]]]]]]]; subst; invc.
+      destruct HV as [Hwf1 [Hwf2 [Heql [Heqf [Heqxs [Heqe [Hsite [Haenv [Hesc_t [Hloc_t HV]]]]]]]]]]; subst; invc.
       rename a into A0.
       edestruct (G_get_list _ H xs vs) as [vs2 [Heqvs2 Vvs]]; eauto; invc.
 
@@ -2696,26 +2738,6 @@ Section Compat.
               | eapply cescaped_env_get_list; [eapply G_cescaped_env; eauto | exact Hxs | exact Heqvs2]
               | exact Hparams
               | exact Heqρ4 ].
-
-        - intros; subst.
-          inv Hwf2.
-          pose proof (approx_env_get_list (G_approx_env _ H) _ _ Hxs Heqvs2) as Happrox_xs.
-          pose proof (cbinding_env_get f _ (G_cbinding_env _ H) Hf Heqfv2) as Hloc_f.
-          unfold cbinding, cflows, aval_of in Hloc_f.
-          destruct Hloc_f as [Hint _].
-          specialize (Hint eq_refl).
-          inv Hint.
-          * (* internal *)
-            match goal with
-            | [Hin : AVfun _ _ _ _ \in ai_env _ f |- _] =>
-                destruct (H7 _ _ _ _ Hin Hlen_call) as [_ [Hsub _]]
-            end.
-            eapply approx_vals_subset_list; eauto.
-          * (* foreign *)
-            inv H1; eauto.
-            eapply set_lists_approx_top; eauto.
-            destruct (Hescθ c) as [_ [Hesc_ok _]].
-            eapply Hesc_ok; eauto.
 
         - intros Hneq.
           pose proof (cescaped_env_get f _ (G_cescaped_env _ H) Hf Heqfv2) as Hf_esc.
@@ -2828,8 +2850,13 @@ Section Compat.
 
           -- (* the callee's environment, at the free variables of its body *)
              assert (Happrox : approx_env (v0 |: fun_fv v0 l1 e0) (ai_env (θ c1))
-                                 (M.set v0 (CTag (θ c1) c1 l0 (CVfun v0 t l1 e0)) t))
-               by (apply approx_env_set; eauto).
+                                 (M.set v0 (CTag (θ c1) c1 l0 (CVfun v0 t l1 e0)) t)).
+             {
+               apply approx_env_set; eauto.
+               (* the closure is approximated by its own site, recorded at [v0] *)
+               exists (AVfun l0 v0 l1 e0); split; [exact Hsite |].
+               exact (V_approx_val_self θ HV').
+             }
              eapply approx_env_subset; [| apply occurs_free_fun_fv].
              eapply (approx_env_set_lists Happrox l1 vs2); [| exact Heqρ4].
              eapply set_lists_approx_top; eauto.
@@ -2914,7 +2941,7 @@ Section Compat.
     destruct fv2 as [A0 [c0 l0] w2].
     destruct w2 as [f2 ρ2' xs2 e2 | t2 vs2]; simpl in HV;
       [| destruct HV as [_ [_ [_ []]]]].
-    destruct HV as [_ [Hwf2 [Heql [Heqf [Heqxs [Heqe [Havs [Hsite [Haenv [_ [_ HVb]]]]]]]]]]].
+    destruct HV as [_ [Hwf2 [Heql [Heqf [Heqxs [Heqe [Hsite [Haenv [_ [_ HVb]]]]]]]]]].
     subst w' f2 xs2 e2.
     pose proof (wf_cval_CTag_inv Hwf2) as [HA0 _]; subst A0.
 
@@ -2952,13 +2979,10 @@ Section Compat.
       destruct Hflow as [Hsub Hret].
       pose proof (cbinding_env_get_list (G_cbinding_env _ HG) _ _ Hxs Hgl2) as Hbind_xs.
       pose proof (cbinding_subset_list Hbind_xs Hsub) as Hbind_params.
-      assert (Happ_params : Forall2 (fun y v => approx_vals (ai_env (θ c) y) v) xs' vs2).
-      { eapply approx_vals_subset_list; [| exact Hsub].
-        exact (approx_env_get_list (G_approx_env _ HG) _ _ Hxs Hgl2). }
 
       (* the body *)
       pose proof (HVb false i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args Hbind_params
-                    (fun _ => Happ_params) (fun Hneq => False_ind _ (Hneq eq_refl)) I) as HE.
+                    (fun Hneq => False_ind _ (Hneq eq_refl)) I) as HE.
       destruct (HE j (Res v) ltac:(lia) Hrun1) as [j2 [r2 [I2 [Hrun2 HR]]]].
       destruct r2 as [| v2]; [exact (False_ind _ HR) |].
       change (V θ (i - (i - i) - j) v v2) in HR.
@@ -3004,7 +3028,7 @@ Section Compat.
 
       (* the body, at the boundary *)
       pose proof (HVb true i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args0 Hbind_params
-                    (fun Heq => False_ind _ (Hneqc Heq)) (fun _ => Hfesc) Hfesc) as HE.
+                    (fun _ => Hfesc) Hfesc) as HE.
       destruct (HE j (Res v) ltac:(lia) Hrun1) as [j2 [r2 [I2 [Hrun2 HR]]]].
       destruct r2 as [| v2]; [exact (False_ind _ HR) |].
       change (V θ (i - (i - i) - j) v v2) in HR.
@@ -3045,7 +3069,9 @@ Section Compat.
         (* the callee's environment, at the free variables of its body *)
         assert (Happrox : approx_env (f' |: fun_fv f' xs' e) (ai_env (θ c0))
                             (M.set f' (CTag (θ c0) c0 l0 (CVfun f' ρ2' xs' e)) ρ2'))
-          by (apply approx_env_set; [exact Haenv | exact Havs]).
+          by (apply approx_env_set;
+              [ exact Haenv
+              | exists (AVfun l0 f' xs' e); split; [exact Hsite | apply Approx_TAG; [reflexivity | constructor; exact Haenv]] ]).
         eapply approx_env_subset; [| apply occurs_free_fun_fv].
         exact (approx_env_set_lists Happrox xs' vs2 ρ4 Happ_params Hset2).
   Qed.

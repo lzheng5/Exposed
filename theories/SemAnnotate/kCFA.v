@@ -1864,7 +1864,7 @@ Section LRBase.
                         let δ_hat := acalls_of c2 δ' in
 
                         (* Invariants for the closure itself *)
-                        (* 1. abstract closure is recorded at the *callee* context instead of the defining context
+                        (* 1. abstract closure is recorded at the *callee* context in the *defining unit* instead of the *defining context*
 
                               note when the body runs, f2 is bound in abenv_set_list xs2 δ_hat (M.set f2 δ_hat β2),
                               so every lookup of f2 inside the body should use the key (f2, δ_hat) *)
