@@ -18,8 +18,12 @@ Parameter k : nat.
 (* Keep only the [k] most recent call sites. *)
 Definition truncate {A : Type} (xs : list A) := firstn k xs.
 
-(* The context entered by a call made at site [l] from context [δ]. *)
-Definition push {A : Type} (x : A) (xs : list A) : list A := truncate (x :: xs).
+(* Extend a call string with a call site, most recent first. *)
+Definition push {A : Type} (x : A) (xs : list A) : list A := x :: xs.
+
+(* The context entered by a call made at site [l] from context [δ]:
+   [push] followed by [truncate]. *)
+Definition tpush {A : Type} (x : A) (xs : list A) : list A := truncate (push x xs).
 
 (* --------------------------------------------------------------- *)
 (* The Unknown/Foreign Side                                          *)
@@ -39,7 +43,8 @@ Definition ainteractions := Ensemble ainteraction.
 (* Contexts                                                          *)
 (* --------------------------------------------------------------- *)
 
-(* Abstract call String, most recent call site first. *)
+(* Abstract call String, most recent call site first.
+   Note the abstract call string is always truncated, which uses `tpush`. *)
 Definition acalls := list label.
 
 (* Abstract binding environment: the context in which each variable in scope
@@ -203,17 +208,17 @@ Inductive acheck (A : analysis_result) : acalls -> abenv -> exp -> avals -> Prop
     (* the call site l eliminates everything that reaches [f] *)
     aelim_fun_int A β f l ->
 
-    (* internal call: the callee is entered in context [push l δ]; arguments
+    (* internal call: the callee is entered in context [tpush l δ]; arguments
        flow to parameters, results flow out.  Only callees of the call's arity
        are constrained: a call of any other arity gets stuck (`set_lists`
        fails), so it never needs a flow *)
     (forall l' f' β' xs' e',
         (AVfun l' f' β' xs' e' \in aeval A β f) ->
         length xs = length xs' ->
-          (push l δ \in ai_ctx A l') /\
-          (AVfun l' f' β' xs' e' \in ai_env A (f', push l δ)) /\
-          Forall2 (fun x x' => aeval A β x \subset ai_env A (x', push l δ)) xs xs' /\
-          (ai_ret A (l', push l δ) \subset R)) ->
+          (tpush l δ \in ai_ctx A l') /\
+          (AVfun l' f' β' xs' e' \in ai_env A (f', tpush l δ)) /\
+          Forall2 (fun x x' => aeval A β x \subset ai_env A (x', tpush l δ)) xs xs' /\
+          (ai_ret A (l', tpush l δ) \subset R)) ->
 
     (* unknown callee: the arguments escape and the result is unknown; since
        `AVtop` also stands for our own escaped closures, the callee may be any
@@ -224,10 +229,10 @@ Inductive acheck (A : analysis_result) : acalls -> abenv -> exp -> avals -> Prop
        (forall l' f' β' xs' e',
            (AVfun l' f' β' xs' e' \in ai_esc A) ->
              length xs = length xs' ->
-             (push l δ \in ai_ctx A l') /\
-             (AVfun l' f' β' xs' e' \in ai_env A (f', push l δ)) /\
-             Forall2 (fun x x' => aeval A β x \subset ai_env A (x', push l δ)) xs xs' /\ (* call the escaping function with the current arguments *)
-             (ai_ret A (l', push l δ) \subset R))) -> (* what each escaping function may return can also be returned from this callsite *)
+             (tpush l δ \in ai_ctx A l') /\
+             (AVfun l' f' β' xs' e' \in ai_env A (f', tpush l δ)) /\
+             Forall2 (fun x x' => aeval A β x \subset ai_env A (x', tpush l δ)) xs xs' /\ (* call the escaping function with the current arguments *)
+             (ai_ret A (l', tpush l δ) \subset R))) -> (* what each escaping function may return can also be returned from this callsite *)
 
     acheck A δ β (Eapp f l xs) R.
 
@@ -263,7 +268,7 @@ Hint Constructors ctag : core.
    Note a tag belongs to a value, but a binding context belongs to a binding.
    The same value can be bound in several places at once:
    - at (x, δ) in the caller and
-   - at (x', push l δ) in the callee.
+   - at (x', tpush l δ) in the callee.
    No single per-value β can describe both. *)
 Inductive cval : Type :=
 | CVfun : var -> abenv -> M.t (ctag cval) -> list var -> exp -> cval
@@ -292,7 +297,8 @@ Inductive cres : Type :=
 
 Hint Constructors cres : core.
 
-(* Concrete call strings *)
+(* Concrete call strings
+   Note the concrete call strings are always untruncated, which uses `push`. *)
 Definition calls := list clabel.
 
 (* The abstract call site of a colored call site, as seen from the unit
@@ -308,9 +314,9 @@ Definition acalls_of (c : color) (cs : calls) : acalls :=
 
 (* Abstracting commutes with pushing a call site. *)
 Lemma acalls_of_cons c cl cs :
-  acalls_of c (cl :: cs) = push (aclabel_of c cl) (acalls_of c cs).
+  acalls_of c (cl :: cs) = tpush (aclabel_of c cl) (acalls_of c cs).
 Proof.
-  unfold acalls_of, push, truncate; cbn [map].
+  unfold acalls_of, tpush, push, truncate; cbn [map].
   destruct k as [| n]; [reflexivity |].
   cbn [firstn]; f_equal.
   (* [cbn] unfolds the inner [firstn (S n) _] into a [match]; it is still
@@ -322,7 +328,7 @@ Qed.
 
 (* Internal call: made at one of our own call sites. *)
 Lemma acalls_of_internal c l cs :
-  acalls_of c ((c, l) :: cs) = push l (acalls_of c cs).
+  acalls_of c ((c, l) :: cs) = tpush l (acalls_of c cs).
 Proof.
   rewrite acalls_of_cons.
   change (aclabel_of c (c, l)) with (if Nat.eq_dec c c then l else l_top_elim).
@@ -332,7 +338,7 @@ Qed.
 (* Foreign call: made at a call site of another unit. *)
 Lemma acalls_of_external c c' l cs :
   c' <> c ->
-  acalls_of c ((c', l) :: cs) = push l_top_elim (acalls_of c cs).
+  acalls_of c ((c', l) :: cs) = tpush l_top_elim (acalls_of c cs).
 Proof.
   intros Hneq.
   rewrite acalls_of_cons.
@@ -678,9 +684,9 @@ Proof. unfold approx_calls, truncate. destruct k; auto. Qed.
 Lemma approx_calls_push {c δ cs} l cl :
   approx_clabel c l cl ->
   approx_calls c δ cs ->
-  approx_calls c (push l δ) (cl :: cs).
+  approx_calls c (tpush l δ) (cl :: cs).
 Proof.
-  unfold approx_calls, push, truncate.
+  unfold approx_calls, tpush, push, truncate.
   intros Hl H.
   (* [simpl] only the goal: in [H], [firstn (S n) cs] has to stay folded for
      [firstn_firstn] to apply *)
@@ -696,7 +702,7 @@ Qed.
 (* Internal call: made at one of our own call sites. *)
 Lemma approx_calls_push_internal {c δ cs} l :
   approx_calls c δ cs ->
-  approx_calls c (push l δ) ((c, l) :: cs).
+  approx_calls c (tpush l δ) ((c, l) :: cs).
 Proof.
   apply approx_calls_push.
   split; intros Hc; [reflexivity | exfalso; apply Hc; reflexivity].
@@ -706,7 +712,7 @@ Qed.
 Lemma approx_calls_push_external {c δ cs} c' l :
   c' <> c ->
   approx_calls c δ cs ->
-  approx_calls c (push l_top_elim δ) ((c', l) :: cs).
+  approx_calls c (tpush l_top_elim δ) ((c', l) :: cs).
 Proof.
   intros Hneq.
   apply approx_calls_push.
@@ -1044,7 +1050,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
    escaped closures being eliminated by the context.  The call string is
    extended with the caller's site `(c, l)`, which the callee abstracts as
    `l_top_elim`: its entry context is
-   `push l_top_elim (acalls_of c' δ) = acalls_of c' ((c, l) :: δ)`
+   `tpush l_top_elim (acalls_of c' δ) = acalls_of c' ((c, l) :: δ)`
    (`acalls_of_external`). *)
 | Cbstep_app_External :
   forall Rs {A' f f' c' l l' xs ρ' β' xs' e vs ρ'' i r I},
@@ -1064,23 +1070,23 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
        together with the closure itself in the entry context *)
     set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
     approx_env (occurs_free e) (ai_env A')
-      (abenv_set_list xs' (push l_top_elim (acalls_of c' δ))
-         (abenv_set f' (push l_top_elim (acalls_of c' δ)) β'))
+      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
+         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
       ρ'' ->
 
     (* the body is validated against the callee's own analysis result, in the
        entry context, and returns into `ai_ret A' (l', entry context)` *)
-    cbstep_fuel A' c' true ((c, l) :: δ)
-      (abenv_set_list xs' (push l_top_elim (acalls_of c' δ))
-         (abenv_set f' (push l_top_elim (acalls_of c' δ)) β'))
-      ρ'' e i (ai_ret A' (l', push l_top_elim (acalls_of c' δ))) r I ->
+    cbstep_fuel A' c' true (push (c, l) δ)
+      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
+         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
+      ρ'' e i (ai_ret A' (l', tpush l_top_elim (acalls_of c' δ))) r I ->
 
     cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c', l'), (c, l)) |: I)
 
 (* Internal call: dynamic counterpart of the known-callee branch of
    `Acheck_app`.  The callee wears the caller's color, so it belongs to the
    same unit and is validated against the same analysis result `A`.  The body
-   is entered in the context `push l (acalls_of c δ) = acalls_of c ((c, l) :: δ)`
+   is entered in the context `tpush l (acalls_of c δ) = acalls_of c ((c, l) :: δ)`
    (`acalls_of_internal`), as in `Acheck_app`. *)
 | Cbstep_app_Internal :
   forall Rs { f f' l l' xs ρ' β' xs' e vs ρ'' i r I},
@@ -1088,24 +1094,24 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 
     (* the arguments flow to the parameters, bound in the entry context *)
     get_list xs ρ = Some vs ->
-    Forall2 (fun x' v => cbinding c A x' (push l (acalls_of c δ)) v) xs' vs ->
+    Forall2 (fun x' v => cbinding c A x' (tpush l (acalls_of c δ)) v) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
 
-    (* the body returns into `ai_ret A (l', push l (acalls_of c δ))`, keyed by
+    (* the body returns into `ai_ret A (l', tpush l (acalls_of c δ))`, keyed by
        the context the body is *entered* in, not the caller's context `δ`:
        - the body is checked statically once per entry context `δ'`, against
          `ai_ret A (l', δ')` (`Acheck_fun`), and the caller reads its result
-         from `ai_ret A (l', push l δ)` (`Acheck_app`), so the dynamic check
+         from `ai_ret A (l', tpush l δ)` (`Acheck_app`), so the dynamic check
          has to use the same key;
        - keying by the caller's context `δ` would merge the returns of every
          call to `l'` made from `δ`, whatever site it is made at, which is
          exactly the precision call strings are meant to keep apart;
        - the context at the point of return carries nothing new: in a
          big-step semantics, control is back in the caller at `δ`. *)
-    cbstep_fuel A c false ((c, l) :: δ)
-      (abenv_set_list xs' (push l (acalls_of c δ))
-         (abenv_set f' (push l (acalls_of c δ)) β'))
-      ρ'' e i (ai_ret A (l', push l (acalls_of c δ))) r I ->
+    cbstep_fuel A c false (push (c, l) δ)
+      (abenv_set_list xs' (tpush l (acalls_of c δ))
+         (abenv_set f' (tpush l (acalls_of c δ)) β'))
+      ρ'' e i (ai_ret A (l', tpush l (acalls_of c δ))) r I ->
 
     cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c, l'), (c, l)) |: I)
 
