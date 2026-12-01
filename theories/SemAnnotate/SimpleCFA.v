@@ -1582,12 +1582,6 @@ Proof.
   - eapply cbstep_wf_cres_aux; eauto.
 Qed.
 
-(* What all units see is in particular what the other units see. *)
-Lemma wf_handover_weaken {Θ r I} c :
-  wf_cres Θ r /\ (forall c', approx_int c' (ai_int (Θ c')) I) ->
-  wf_cres Θ r /\ (forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I).
-Proof. intros [Hwf Hh]; split; [exact Hwf | intros c' _; exact (Hh c')]. Qed.
-
 (* Interactions collected under a unit are approximated from the point of view
    of every *other* unit: an interaction in which another unit `c'` takes part
    is either produced by a foreign call into one of its closures, whose callee
@@ -1614,8 +1608,8 @@ Proof.
   - (* Cbstep_ret *)
     split; [constructor; eapply wf_cenv_get; eauto | intros c' _; apply approx_int_empty].
   - (* Cbstep_fun *)
-    apply wf_handover_weaken.
-    apply IHHstep; [exact HΘ |].
+    refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
+      [exact HΘ |].
     apply wf_cenv_set; [exact Henv |].
     constructor; [exact HΘ |].
     constructor; exact Henv.
@@ -1717,8 +1711,8 @@ Proof.
     + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
     + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
   - (* Cbstep_constr *)
-    apply wf_handover_weaken.
-    apply IHHstep; [exact HΘ |].
+    refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
+      [exact HΘ |].
     apply wf_cenv_set; [exact Henv |].
     constructor; [exact HΘ |].
     apply wf_cval'_CVconstr.
