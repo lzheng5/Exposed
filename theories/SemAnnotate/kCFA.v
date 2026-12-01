@@ -194,7 +194,7 @@ Inductive acheck (A : analysis_result) : acalls -> abenv -> exp -> avals -> Prop
        returns into [ai_ret A (l, δ')] *)
     (forall δ',
         (δ' \in ai_ctx A l) ->
-        acheck A δ' (abenv_set_list xs δ (M.set f δ' β)) e (ai_ret A (l, δ'))) ->
+        acheck A δ' (abenv_set_list xs δ' (M.set f δ' β)) e (ai_ret A (l, δ'))) ->
     acheck A δ (M.set f δ β) k R ->
     acheck A δ β (Efun f l xs e k) R
 
@@ -1813,8 +1813,6 @@ Section LRBase.
         cbstep_fuel A c bdr δ β2 ρ2 e j2 Rs r2 I2 /\
           R' P (i - j1) r1 r2.
 
-  Definition color_eqb := Nat.eqb.
-
   Fixpoint V (i : nat) (wv : wval) (cv : clval) {struct i} : Prop :=
     wf_val wv /\
       wf_cval θ cv /\
@@ -1841,47 +1839,48 @@ Section LRBase.
             | Vfun f1 ρ1 xs1 e1, CVfun f2 β2 ρ2 xs2 e2 =>
                 f1 = f2 /\ xs1 = xs2 /\ e1 = e2 /\
 
+                  (* the closure environment invariants, at its free variables *)
+                  approx_env (fun_fv f2 xs2 e2) (ai_env A2) β2 ρ2 /\
+                  cescaped_env c2 (fun_fv f2 xs2 e2) ρ2 /\
+                  cbinding_env c2 A2 (fun_fv f2 xs2 e2) β2 ρ2 /\
+
                   match i with
                   | 0 => True
                   | S i0 =>
-                      forall (bdr : bool) (δ : calls) j c vs1 vs2 ρ3 ρ4,
+                      forall (bdr : bool) (δ : calls) j c l vs1 vs2 ρ3 ρ4,
                         j <= i0 ->
                         Forall2 (V (i0 - (i0 - j))) vs1 vs2 ->
                         set_lists xs1 vs1 (M.set f1 (Tag l1 (Vfun f1 ρ1 xs1 e1)) ρ1) = Some ρ3 ->
                         set_lists xs2 vs2 (M.set f2 (CTag A2 c2 l2 (CVfun f2 β2 ρ2 xs2 e2)) ρ2) = Some ρ4 ->
 
-                        (* construct new callee context with respect to [c2] *)
-                        let δ' := push (if color_eqb c2 c then l2 else l_top_elim) (acalls_of c2 δ) in
+                        (* construct new concrete and abstract callee context with respect to [c2] *)
+                        let δ' := push (c, l) δ in
+                        let δ_hat := acalls_of c2 δ' in
 
                         (* Invariants for the closure itself *)
-                        (* 1. the closure is recorded at its defining unit *)
-                        (AVfun l2 f2 β2 xs2 e2 \in ai_env A2 (f2, δ')) ->
+                        (* 1. abstract closure is recorded at the *callee* context instead of the defining context
 
-                        (* 2. approximation *)
-                        approx_vals (ai_env A2 (f2, δ')) cv ->
-                        approx_env (fun_fv f2 xs2 e2) (ai_env A2) β2 ρ2 ->
+                              note when the body runs, f2 is bound in abenv_set_list xs2 δ_hat (M.set f2 δ_hat β2),
+                              so every lookup of f2 inside the body should use the key (f2, δ_hat) *)
+                        (AVfun l2 f2 β2 xs2 e2 \in ai_env A2 (f2, δ_hat)) ->
 
-                        (* 3. the closure environment invariants, at its free variables *)
-                        cescaped_env c2 (fun_fv f2 xs2 e2) ρ2 ->
-                        cbinding_env c2 A2 (fun_fv f2 xs2 e2) β2 ρ2 ->
+                        (* 2. the abstract callee context is recorded *)
+                        (δ_hat \in ai_ctx A2 l2) ->
 
-                        (* 4. invariants for closures that may cross the program boundary *)
+                        (* 3. invariants for closures that may cross the program boundary *)
                         (if bdr then AVfun l2 f2 β2 xs2 e2 \in ai_esc A2 else True) ->
 
                         (* Invariants for the arguments *)
                         (* 1. invariants for escaped values and variable bindings *)
                         Forall (cescaped c2) vs2 ->
-                        Forall2 (fun x v => cbinding c2 A2 x δ' v) xs2 vs2 ->
+                        Forall2 (fun x v => cbinding c2 A2 x δ_hat v) xs2 vs2 ->
 
-                        (* 2. invariants for coloring *)
-                        (* internal call: the arguments flow to the parameters should be internal *)
-                        (c2 = c -> Forall2 (fun x v => approx_vals (ai_env A2 (x, δ')) v) xs2 vs2) ->
-                        (* foreign call: the closure has escaped its unit *)
+                        (* 2. invariants for foreign call: the closure has escaped its unit *)
                         (c2 <> c -> AVfun l2 f2 β2 xs2 e2 \in ai_esc A2) ->
 
                         E' V A2 c2 bdr (i0 - (i0 - j)) ρ3
-                          (push (c2, l2) δ) (abenv_set_list xs2 δ' (M.set f2 δ' β2))
-                          ρ4 e1 (ai_ret A2 (l2, δ'))
+                          δ' (abenv_set_list xs2 δ_hat (M.set f2 δ_hat β2))
+                          ρ4 e1 (ai_ret A2 (l2, δ_hat))
                   end
 
             | _, _ => False
