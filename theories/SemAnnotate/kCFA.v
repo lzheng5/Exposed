@@ -2420,4 +2420,51 @@ Section Compat.
         eapply V_mono; [exact HV | lia].
   Qed.
 
+  Lemma Vfun_V θ Γ f l A c xs e β :
+    occurs_free e \subset FromList xs :|: (f |: Γ) ->
+    θ c = A ->
+    analysis_context_escape_ok θ ->
+    well_annotated A c (FromList xs :|: (f |: Γ)) e ->
+    (forall δ',
+        (δ' \in ai_ctx A l) ->
+        acheck A δ' (abenv_set_list xs δ' (M.set f δ' β)) e (ai_ret A (l, δ'))) ->
+    forall {i ρ1 ρ2},
+      wf_val (Tag l (Vfun f ρ1 xs e)) ->
+      wf_cval θ (CTag A c l (CVfun f β ρ2 xs e)) ->
+      G θ c i Γ ρ1 β ρ2 ->
+      V θ i (Tag l (Vfun f ρ1 xs e)) (CTag A c l (CVfun f β ρ2 xs e)).
+  Proof.
+    unfold well_annotated.
+    intros HS Hθ Hesc [_ He] Hack i.
+    induction i; simpl; subst; intros; auto;
+      (* the closure environment invariants, at the free variables of the closure *)
+      assert (Haenv : approx_env (fun_fv f xs e) (ai_env (θ c)) β ρ2)
+        by (eapply approx_env_subset; [eapply G_approx_env; eauto | eapply fun_fv_subset; eauto]);
+      assert (Hesc_env : cescaped_env c (fun_fv f xs e) ρ2)
+        by (eapply cescaped_env_subset; [eapply G_cescaped_env; eauto | eapply fun_fv_subset; eauto]);
+      assert (Hloc_env : cbinding_env c (θ c) (fun_fv f xs e) β ρ2)
+        by (eapply cbinding_env_subset; [eapply G_cbinding_env; eauto | eapply fun_fv_subset; eauto]);
+      repeat (split; auto);
+      intros; (repeat split; auto).
+
+    eapply (He _ _ _ _ _ eq_refl Hesc) with (i := (i - (i - j))) (ρ1 :=  ρ3) (ρ2 := ρ4); eauto.
+    - destruct bdr; auto.
+      destruct (Hesc c) as [_ [Hres _]].
+      fcrush.
+    - eapply G_subset; eauto.
+      eapply G_set_lists; eauto.
+      eapply G_set; eauto.
+      + apply G_mono with (S i); eauto; lia.
+      + apply V_mono with i; try lia.
+        eapply IHi; eauto.
+        apply G_mono with (S i); eauto; lia.
+      + unfold approx_vals.
+        exists (AVfun l f β xs e); split; auto.
+      + eauto using cescaped_defining.
+      + unfold cbinding, cflows, aval_of; simpl.
+        split; intros; fcrush.
+      + eapply V_cbinding_approx_vals_list; eauto.
+      + eapply Included_refl; eauto.
+  Qed.
+
 End Compat.
