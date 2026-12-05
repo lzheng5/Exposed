@@ -2885,197 +2885,11 @@ Section Compat.
             | assumption ].
   Qed.
 
-  (* A call at the site `l` of the unit `c`, checked as by `Acheck_app` but
-     with its result flowing into `Rx`, runs as the callee's body does:
-     - an internal call runs it under the caller's analysis result;
-     - a foreign call runs it under the callee's own, at the boundary.
-     Either way, its result is related and approximated in `Rx`, and the call
-     edge and the interactions of the body are predicted by `c`. *)
-  Lemma call_compat {θ c Γ i ρ1 ρ2 f l xs Rx w' f' ρ1' xs' e vs1 ρ3 j v} :
-    analysis_context_escape_ok θ ->
-    G θ c (S i) Γ ρ1 ρ2 ->
-    (f \in Γ) ->
-    (FromList xs \subset Γ) ->
-    aelim_fun_int (θ c) f l ->
-    (forall l0 f0 xs0 e0,
-        (AVfun l0 f0 xs0 e0 \in ai_env (θ c) f) ->
-        length xs = length xs0 ->
-          (AVfun l0 f0 xs0 e0 \in ai_env (θ c) f0) /\
-          Forall2 (fun y y' => ai_env (θ c) y \subset ai_env (θ c) y') xs xs0 /\
-          (ai_ret (θ c) l0 \subset Rx)) ->
-    ((AVtop \in ai_env (θ c) f) ->
-       Forall (fun y => ai_env (θ c) y \subset ai_esc (θ c)) xs /\
-       (AVtop \in Rx) /\
-       (forall l0 f0 xs0 e0,
-           (AVfun l0 f0 xs0 e0 \in ai_esc (θ c)) ->
-             length xs = length xs0 ->
-             (AVfun l0 f0 xs0 e0 \in ai_env (θ c) f0) /\
-             Forall2 (fun y y' => ai_env (θ c) y \subset ai_env (θ c) y') xs xs0 /\
-             (ai_ret (θ c) l0 \subset Rx))) ->
-    M.get f ρ1 = Some (Tag w' (Vfun f' ρ1' xs' e)) ->
-    get_list xs ρ1 = Some vs1 ->
-    set_lists xs' vs1 (M.set f' (Tag w' (Vfun f' ρ1' xs' e)) ρ1') = Some ρ3 ->
-    bstep_fuel ρ3 e j (Res v) ->
-    j <= i ->
-    exists A' c' l' ρ2' vs2 ρ4 j2 v2 I2,
-      M.get f ρ2 = Some (CTag A' c' l' (CVfun f' ρ2' xs' e)) /\
-        get_list xs ρ2 = Some vs2 /\
-        set_lists xs' vs2 (M.set f' (CTag A' c' l' (CVfun f' ρ2' xs' e)) ρ2') = Some ρ4 /\
-        V θ (i - j) v v2 /\
-        approx_res Rx (CRes v2) /\
-        cresult c (θ c) Rx (CRes v2) /\
-        approx_int c (ai_int (θ c)) (((c', l'), (c, l)) |: I2) /\
-        ((c' = c /\ A' = θ c /\
-            Forall2 (cbinding c (θ c)) xs' vs2 /\
-            cbstep_fuel A' c false ρ4 e j2 (ai_ret A' l') (CRes v2) I2) \/
-           (c <> c' /\
-              (AVfun l' f' xs' e \in ai_esc A') /\
-              ((l', l_top_elim) \in ai_int A') /\
-              Forall (cescaped c') vs2 /\
-              approx_env (occurs_free e) (ai_env A') ρ4 /\
-              cbstep_fuel A' c' true ρ4 e j2 (ai_ret A' l') (CRes v2) I2)).
-  Proof.
-    intros Hescθ HG Hf Hxs Haelim Hknown Hunknown Hget1 Hgl1 Hset1 Hrun1 Hj.
-    (* the callee is a related closure *)
-    destruct (G_get _ HG f _ Hf Hget1) as [fv2 [Hget2 HV]].
-    destruct fv2 as [A0 [c0 l0] w2].
-    destruct w2 as [f2 ρ2' xs2 e2 | t2 vs2]; simpl in HV;
-      [| destruct HV as [_ [_ [_ []]]]].
-    destruct HV as [_ [Hwf2 [Heql [Heqf [Heqxs [Heqe [Hsite [Haenv [_ [_ HVb]]]]]]]]]].
-    subst w' f2 xs2 e2.
-    pose proof (wf_cval_CTag_inv Hwf2) as [HA0 _]; subst A0.
-
-    (* the arguments *)
-    destruct (G_get_list _ HG xs vs1 Hxs Hgl1) as [vs2 [Hgl2 HVs]].
-    assert (Hlen : length xs' = length vs2).
-    { unfold var in *.
-      rewrite (set_lists_length_eq _ _ _ _ Hset1). eapply Forall2_length; eauto. }
-    destruct (set_lists_length3 (M.set f' (CTag (θ c0) c0 l0 (CVfun f' ρ2' xs' e)) ρ2') xs' vs2 Hlen)
-      as [ρ4 Hset2].
-    (* the call has the callee's arity *)
-    assert (Hlen_call : length xs = length xs').
-    { unfold var in *.
-      rewrite (get_list_length_eq _ _ _ Hgl2); symmetry; exact Hlen. }
-    assert (HVs' : Forall2 (V θ (i - (i - i))) vs1 vs2)
-      by (eapply V_mono_Forall; [exact HVs | lia]).
-    pose proof (cbinding_env_get f _ (G_cbinding_env _ HG) Hf Hget2) as Hb_f.
-    pose proof (cescaped_env_get f _ (G_cescaped_env _ HG) Hf Hget2) as He_f.
-    pose proof (cescaped_env_get_list (G_cescaped_env _ HG) _ _ Hxs Hgl2) as Hesc_args.
-
-    destruct (Nat.eq_dec c0 c) as [Heqc | Hneqc].
-    - (* internal call *)
-      subst c0.
-      assert (Hint : (AVfun l0 f' xs' e \in ai_env (θ c) f) \/
-                       ((AVfun l0 f' xs' e \in ai_esc (θ c)) /\ (AVtop \in ai_env (θ c) f))).
-      { unfold cbinding, cflows, aval_of in Hb_f. destruct Hb_f as [Hown _]. exact (Hown eq_refl). }
-
-      (* the arguments flow to the parameters, and the result into `Rx` *)
-      assert (Hflow : Forall2 (fun y y' => ai_env (θ c) y \subset ai_env (θ c) y') xs xs' /\
-                        (ai_ret (θ c) l0 \subset Rx)).
-      { destruct Hint as [Hin | [Hesc Htop]].
-        - destruct (Hknown _ _ _ _ Hin Hlen_call) as [_ [Hsub Hret]]; split; assumption.
-        - destruct (Hunknown Htop) as [_ [_ Hesc_fun]].
-          destruct (Hesc_fun _ _ _ _ Hesc Hlen_call) as [_ [Hsub Hret]]; split; assumption. }
-      destruct Hflow as [Hsub Hret].
-      pose proof (cbinding_env_get_list (G_cbinding_env _ HG) _ _ Hxs Hgl2) as Hbind_xs.
-      pose proof (cbinding_subset_list Hbind_xs Hsub) as Hbind_params.
-
-      (* the body *)
-      pose proof (HVb false i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args Hbind_params
-                    (fun Hneq => False_ind _ (Hneq eq_refl)) I) as HE.
-      destruct (HE j (Res v) ltac:(lia) Hrun1) as [j2 [r2 [I2 [Hrun2 HR]]]].
-      destruct r2 as [| v2]; [exact (False_ind _ HR) |].
-      change (V θ (i - (i - i) - j) v v2) in HR.
-      assert (HVv : V θ (i - j) v v2) by (eapply V_mono; [exact HR | lia]).
-      pose proof (cbstep_fuel_approx_res _ _ _ _ _ _ _ _ _ Hrun2) as Happ_r.
-      pose proof (cbstep_fuel_cresult _ _ _ _ _ _ _ _ _ Hrun2) as Hok_r.
-      pose proof (cbstep_fuel_approx_int _ _ _ _ _ _ _ _ _ Hrun2) as Hint_r.
-
-      exists (θ c), c, l0, ρ2', vs2, ρ4, j2, v2, I2.
-      split; [exact Hget2 |].
-      split; [exact Hgl2 |].
-      split; [exact Hset2 |].
-      split; [exact HVv |].
-      split; [eapply approx_res_subset; [exact Happ_r | exact Hret] |].
-      split; [eapply cresult_subset; [exact Hok_r | exact Hret] |].
-      split.
-      + apply approx_int_add_internal; [| exact Hint_r].
-        destruct Hint as [Hin | [Hesc Htop]].
-        * exact (proj1 Haelim _ Hin).
-        * exact (proj2 Haelim Htop _ _ _ _ Hesc).
-      + left.
-        split; [reflexivity | split; [reflexivity | split; [exact Hbind_params | exact Hrun2]]].
-
-    - (* foreign call: the caller approximates the callee by `AVtop` *)
-      assert (Htop : AVtop \in ai_env (θ c) f).
-      { unfold cbinding, cflows, aval_of in Hb_f. destruct Hb_f as [_ Hforeign]. exact (Hforeign Hneqc). }
-      assert (Hfesc : AVfun l0 f' xs' e \in ai_esc (θ c0)).
-      { unfold cescaped, aval_of in He_f. exact (He_f Hneqc). }
-      destruct (Hunknown Htop) as [Hargs [HRx _]].
-      destruct (Hescθ c0) as [Helim0 [Hesc_ok0 _]].
-      destruct (Hesc_ok0 _ _ _ _ Hfesc) as [Hparams Hret_esc].
-
-      (* the arguments escape to the callee's unit, whose parameters hold `AVtop` *)
-      pose proof (G_cescaped_handover_list (c1 := c0) HG Hxs Hargs Hgl2) as Hesc_args0.
-      assert (Hbind_params : Forall2 (cbinding c0 (θ c0)) xs' vs2).
-      { eapply (cbinding_handover_list Hneqc);
-          [ exact (wf_cenv_get_list (G_wf_cenv_r _ HG) _ _ Hgl2)
-          | exact Hesc_args
-          | exact Hparams
-          | exact Hset2 ]. }
-      assert (Happ_params : Forall2 (fun y v => approx_vals (ai_env (θ c0) y) v) xs' vs2)
-        by (eapply set_lists_approx_top; [exact Hparams | exact Hset2]).
-
-      (* the body, at the boundary *)
-      pose proof (HVb true i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args0 Hbind_params
-                    (fun _ => Hfesc) Hfesc) as HE.
-      destruct (HE j (Res v) ltac:(lia) Hrun1) as [j2 [r2 [I2 [Hrun2 HR]]]].
-      destruct r2 as [| v2]; [exact (False_ind _ HR) |].
-      change (V θ (i - (i - i) - j) v v2) in HR.
-      assert (HVv : V θ (i - j) v v2) by (eapply V_mono; [exact HR | lia]).
-      pose proof (cbstep_fuel_approx_res _ _ _ _ _ _ _ _ _ Hrun2) as Happ_r.
-      pose proof (cbstep_fuel_cresult _ _ _ _ _ _ _ _ _ Hrun2) as Hok_r.
-      destruct (wf_cenv_callee (G_wf_cenv_r _ HG) Hget2 Hgl2 Hset2) as [HΘ0 Henv4].
-      (* the interactions collected by the callee, as seen by our unit *)
-      pose proof (cbstep_fuel_approx_int_handover θ _ _ _ _ _ _ _ _ _ HΘ0 Henv4 Hrun2 c) as Hint2.
-
-      exists (θ c0), c0, l0, ρ2', vs2, ρ4, j2, v2, I2.
-      split; [exact Hget2 |].
-      split; [exact Hgl2 |].
-      split; [exact Hset2 |].
-      split; [exact HVv |].
-      (* the result of a foreign call is unknown to the caller: `AVtop ∈ Rx` *)
-      split; [exact (Approx_res Rx AVtop v2 HRx (Approx_top v2)) |].
-      split.
-      { (* the callee returns into `ai_ret (θ c0) l0`, which escapes from `c0` *)
-        eapply (cresult_handover (not_eq_sym Hneqc));
-          [ eapply V_wf_cres_r; exact HVv
-          | exact Happ_r
-          | exact Hok_r
-          | exact Hret_esc
-          | exact HRx ]. }
-      split.
-      + apply approx_int_add; [| exact Hint2].
-        apply approx_int_singleton.
-        * intros Heq _; exfalso; exact (Hneqc Heq).
-        * intros Heq _; exfalso; exact (Hneqc Heq).
-        * intros _ _; exact (proj1 Haelim AVtop Htop).
-      + right.
-        split; [exact (not_eq_sym Hneqc) |].
-        split; [exact Hfesc |].
-        split; [exact (Helim0 _ Hfesc) |].
-        split; [exact Hesc_args0 |].
-        split; [| exact Hrun2].
-        (* the callee's environment, at the free variables of its body *)
-        assert (Happrox : approx_env (f' |: fun_fv f' xs' e) (ai_env (θ c0))
-                            (M.set f' (CTag (θ c0) c0 l0 (CVfun f' ρ2' xs' e)) ρ2'))
-          by (apply approx_env_set;
-              [ exact Haenv
-              | exists (AVfun l0 f' xs' e); split; [exact Hsite | apply Approx_TAG; [reflexivity | constructor; exact Haenv]] ]).
-        eapply approx_env_subset; [| apply occurs_free_fun_fv].
-        exact (approx_env_set_lists Happrox xs' vs2 ρ4 Happ_params Hset2).
-  Qed.
-
+  (* A call binding its result at `x` runs the call exactly as `Eapp` does,
+     with the result flowing into `ai_env (θ c) x` instead of the return set.
+     So the call itself is handled by `app_compat` (at `bdr = false`: the
+     result is bound, not returned), and the derivation it produces for `Eapp`
+     is taken apart to build the one for `Eletapp`. *)
   Lemma letapp_compat A c Γ x f l xs k :
     escapes_ok A ->
     (f \in Γ) ->
@@ -3089,6 +2903,14 @@ Section Compat.
     intros θ bdr Rs Heqθ Hescθ Hack Hbdr i ρ1 ρ2 HG.
     subst A.
     destruct (acheck_letapp_inv Hack) as [Haelim [Hknown [Hunknown Hack_k]]].
+
+    (* the call, checked as an `Eapp` whose result flows into `x` *)
+    assert (Hack_app : acheck (θ c) (Eapp f l xs) (ai_env (θ c) x))
+      by (constructor; assumption).
+    destruct (app_compat (θ c) Γ xs f l c HescA Hf Hxs) as [_ Happ].
+    pose proof (Happ θ false (ai_env (θ c) x) eq_refl Hescθ Hack_app I i ρ1 ρ2 HG) as HEapp.
+    clear Happ.
+
     unfold E, E' in *.
     intros j1 r1 Hj1 Hstep.
     destruct r1 as [| v1].
@@ -3097,37 +2919,44 @@ Section Compat.
       destruct (bstep_letapp_inv Hb)
         as [w' [f' [ρ1' [xs' [e [vs1 [ρ3 [Hget1 [Hgl1 [Hset1 Hrun]]]]]]]]]].
       destruct Hrun as [[n2 [n3 [v [-> [Hrun1 Hrun_k]]]]] | [Heq _]]; [| discriminate Heq].
-      destruct i as [| i]; [lia |].
-      assert (Hn2 : n2 <= i) by lia.
 
-      (* the call *)
-      destruct (call_compat Hescθ HG Hf Hxs Haelim Hknown Hunknown Hget1 Hgl1 Hset1 Hrun1 Hn2)
-        as [A' [c' [l' [ρ2' [vs2 [ρ4 [j2 [v2 [I2
-             [Hget2 [Hgl2 [Hset2 [HVv [Happ_v [Hok_v [Hint_call Hcall]]]]]]]]]]]]]]]].
+      (* the call, run as an `Eapp` *)
+      assert (Hcall_src : bstep_fuel ρ1 (Eapp f l xs) (S n2) (Res v))
+        by (apply BStepF_Step; eapply BStep_app; eauto).
+      destruct (HEapp (S n2) (Res v) ltac:(lia) Hcall_src) as [j2 [r2 [I2 [Hcall_fuel HR2]]]].
+      destruct r2 as [| v2]; [exact (False_ind _ HR2) |].
+      assert (HVv : V θ (i - S n2) v v2) by exact HR2.
+      pose proof (cbstep_fuel_approx_res _ _ _ _ _ _ _ _ _ Hcall_fuel) as Happ_v.
+      pose proof (cbstep_fuel_cresult _ _ _ _ _ _ _ _ _ Hcall_fuel) as Hok_v.
+      pose proof (cbstep_fuel_approx_int _ _ _ _ _ _ _ _ _ Hcall_fuel) as Hint_call.
 
       (* its result is bound at `x` *)
       destruct Hok_v as [Hesc_v Hfl_v].
+      pose proof (cflows_cbinding Hfl_v) as Hbind_x.
       assert (Happ_x : approx_vals (ai_env (θ c) x) v2)
         by (inv Happ_v; eexists; split; eauto).
-      assert (HG' : G θ c (i - n2) (x |: Γ) (M.set x v ρ1) (M.set x v2 ρ2)).
+      assert (HG' : G θ c (i - S n2) (x |: Γ) (M.set x v ρ1) (M.set x v2 ρ2)).
       { eapply G_set;
           [ eapply G_mono; [exact HG | lia]
-          | exact HVv | exact Happ_x | exact Hesc_v | exact (cflows_cbinding Hfl_v) ]. }
+          | exact HVv | exact Happ_x | exact Hesc_v | exact Hbind_x ]. }
 
       (* the continuation *)
-      destruct (Hk θ bdr Rs eq_refl Hescθ Hack_k Hbdr (i - n2) _ _ HG' n3 (Res v1) ltac:(lia) Hrun_k)
+      destruct (Hk θ bdr Rs eq_refl Hescθ Hack_k Hbdr (i - S n2) _ _ HG' n3 (Res v1) ltac:(lia) Hrun_k)
         as [j3 [r3 [I3 [Hrun3 HR]]]].
-      exists (S (j2 + j3)), r3, ((((c', l'), (c, l)) |: I2) :|: I3); split.
+
+      (* take the `Eapp` derivation apart *)
+      inv Hcall_fuel.
+      match goal with
+      | [Hc : cbstep _ _ _ _ (Eapp _ _ _) _ _ _ _ |- _] => rename Hc into Hcall
+      end.
+      match type of Hcall with
+      | cbstep _ _ _ _ _ ?jj _ _ _ => exists (S (jj + j3)), r3, (I2 :|: I3)
+      end.
+      split.
       + apply CbstepF_Step.
-        * destruct Hcall as [[-> [-> [Hbind_params Hrun2]]]
-                            | [Hneqc [Hfesc [Helim' [Hesc_args [Happ_env Hrun2]]]]]].
-          -- eapply Cbstep_letapp_Internal_Res;
-               [ exact Hget2 | exact Hgl2 | exact Hbind_params | exact Hset2 | exact Hrun2
-               | exact Hesc_v | exact (cflows_cbinding Hfl_v) | exact Hrun3 ].
-          -- eapply Cbstep_letapp_External_Res;
-               [ exact Hget2 | exact Hneqc | exact Hfesc | exact Helim' | exact Hgl2
-               | exact Hesc_args | exact Hset2 | exact Happ_env | exact Hrun2
-               | exact Hesc_v | exact (cflows_cbinding Hfl_v) | exact Hrun3 ].
+        * inv Hcall;
+            [ eapply Cbstep_letapp_External_Res
+            | eapply Cbstep_letapp_Internal_Res ]; eauto.
         * eapply cbstep_fuel_approx_res; eauto.
         * apply approx_int_union; [exact Hint_call | eapply cbstep_fuel_approx_int; eauto].
         * eapply cbstep_fuel_cresult; eauto.
