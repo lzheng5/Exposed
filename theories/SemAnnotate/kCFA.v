@@ -18,6 +18,10 @@ Parameter k : nat.
 (* Keep only the [k] most recent call sites. *)
 Definition truncate {A : Type} (xs : list A) := firstn k xs.
 
+Lemma truncate_empty {A} :
+  @truncate A [] = [].
+Proof. unfold truncate. destruct k; auto. Qed.
+
 (* Extend a call string with a call site, most recent first. *)
 Definition push {A : Type} (x : A) (xs : list A) : list A := x :: xs.
 
@@ -3053,3 +3057,1277 @@ Section Compat.
   Admitted.
 
 End Compat.
+
+
+(* Top Level *)
+(* The top-level consists of two phases: coloring and running. *)
+
+(* Top-level Compilation Unit & Linking *)
+(* This is what an analysis should annotate the compilation unit with *)
+Inductive cexp : Type :=
+| CEunit : analysis_result -> avals -> exp -> cexp
+| CElink : var -> cexp -> cexp -> cexp.
+
+Hint Constructors cexp : core.
+
+(* Linking *)
+Definition clink x e1 e2 : cexp := CElink x e1 e2.
+
+(* `A` is the analysis result of one of the units of `ce`. *)
+Inductive has_unit : cexp -> analysis_result -> Prop :=
+| Has_unit_unit :
+  forall A Rs e,
+    has_unit (CEunit A Rs e) A
+
+| Has_unit_link1 :
+  forall x ce1 ce2 A,
+    has_unit ce1 A ->
+    has_unit (CElink x ce1 ce2) A
+
+| Has_unit_link2 :
+  forall x ce1 ce2 A,
+    has_unit ce2 A ->
+    has_unit (CElink x ce1 ce2) A.
+
+Hint Constructors has_unit : core.
+
+Inductive occurs_free_top : cexp -> vars :=
+| Free_cexp :
+  forall e A Rs x,
+    occurs_free e x ->
+    occurs_free_top (CEunit A Rs e) x
+
+| Free_clink1 :
+  forall v x e1 e2,
+    occurs_free_top e1 x ->
+    occurs_free_top (CElink v e1 e2) x
+
+| Free_clink2 :
+  forall v x e1 e2,
+    v <> x ->
+    occurs_free_top e2 x ->
+    occurs_free_top (CElink v e1 e2) x.
+
+Hint Constructors occurs_free_top : core.
+
+Lemma occurs_free_top_cexp A Rs e :
+  (occurs_free_top (CEunit A Rs e)) <--> (occurs_free e).
+Proof. split; unfold Ensembles.Included, Ensembles.In; fcrush. Qed.
+
+(* Phase 1: Coloring *)
+(* Colored Linking Tree *)
+(* The result of the preprocessing step.  A `cexp` is colorless: a unit only
+   declares the internal labels it claims.  Colors are artificial names handed
+   out once, at link time, so that the *dynamic* semantics can tell two units
+   apart; nothing in a unit's own source mentions them. *)
+Inductive ccexp : Type :=
+| CCunit : color -> analysis_result -> avals -> exp -> ccexp
+| CClink : var -> ccexp -> ccexp -> ccexp.
+
+Hint Constructors ccexp : core.
+
+(* `coloring c1 ce c2 cce` hands the colors `c1, c1+1, ..., c2-1` to the units
+   of `ce`, left to right.  The counter is the whole point: it makes the
+   assignment *injective*, which is exactly what `interaction_sound` leans on
+   when it concludes, from two labels sharing a color, that they are governed
+   by one and the same internal set. *)
+Inductive coloring : color -> cexp -> color -> ccexp -> Prop :=
+| Coloring_unit :
+  forall c A Rs e,
+    coloring c (CEunit A Rs e) (S c) (CCunit c A Rs e)
+
+| Coloring_link :
+  forall c1 c2 c3 x e1 e2 cce1 cce2,
+    coloring c1 e1 c2 cce1 ->
+    coloring c2 e2 c3 cce2 ->
+    coloring c1 (CElink x e1 e2) c3 (CClink x cce1 cce2).
+
+Hint Constructors coloring : core.
+
+(* `(c, A)` is one of the units of `cce`. *)
+Inductive has_cunit : ccexp -> color -> analysis_result -> Prop :=
+| Has_cunit_unit :
+  forall A Rs c e,
+    has_cunit (CCunit c A Rs e) c A
+
+| Has_cunit_link1 :
+  forall x cce1 cce2 c A,
+    has_cunit cce1 c A ->
+    has_cunit (CClink x cce1 cce2) c A
+
+| Has_cunit_link2 :
+  forall x cce1 cce2 c A,
+    has_cunit cce2 c A ->
+    has_cunit (CClink x cce1 cce2) c A.
+
+Hint Constructors has_cunit : core.
+
+Lemma coloring_mono {c1 ce c2 cce} :
+  coloring c1 ce c2 cce ->
+  c1 <= c2.
+Proof. intros Hcol; induction Hcol; lia. Qed.
+
+Lemma coloring_range {c1 ce c2 cce} :
+  coloring c1 ce c2 cce ->
+  forall c A, has_cunit cce c A -> c1 <= c < c2.
+Proof.
+  intros Hcol.
+  induction Hcol as [c A e | c1 c2 c3 x e1 e2 cce1 cce2 Hc1 IH1 Hc2 IH2];
+    intros c0 A0 Hunit.
+  - inv Hunit; lia.
+  - inv Hunit.
+    + match goal with
+      | [Hu : has_cunit cce1 c0 A0 |- _] => destruct (IH1 c0 A0 Hu) as [Hlo Hhi]
+      end.
+      pose proof (coloring_mono Hc2) as Hm; lia.
+    + match goal with
+      | [Hu : has_cunit cce2 c0 A0 |- _] => destruct (IH2 c0 A0 Hu) as [Hlo Hhi]
+      end.
+      pose proof (coloring_mono Hc1) as Hm; lia.
+Qed.
+
+(* Distinct units get distinct colors, so a color names at most one unit. *)
+Lemma coloring_unique {c1 ce c2 cce} :
+  coloring c1 ce c2 cce ->
+  forall c A A',
+    has_cunit cce c A ->
+    has_cunit cce c A' ->
+    A = A'.
+Proof.
+  intros Hcol.
+  induction Hcol as [c A e | c1 c2 c3 x e1 e2 cce1 cce2 Hc1 IH1 Hc2 IH2];
+    intros c0 A0 A0' Hu Hu'.
+  - inv Hu; inv Hu'; reflexivity.
+  - inv Hu; inv Hu'.
+    + match goal with
+      | [Ha : has_cunit cce1 c0 A0, Hb : has_cunit cce1 c0 A0' |- _] =>
+          exact (IH1 c0 A0 A0' Ha Hb)
+      end.
+    + exfalso.
+      match goal with
+      | [Ha : has_cunit cce1 c0 A0, Hb : has_cunit cce2 c0 A0' |- _] =>
+          destruct (coloring_range Hc1 c0 A0 Ha) as [Hlo Hhi];
+          destruct (coloring_range Hc2 c0 A0' Hb) as [Hlo' Hhi']
+      end; lia.
+    + exfalso.
+      match goal with
+      | [Ha : has_cunit cce2 c0 A0, Hb : has_cunit cce1 c0 A0' |- _] =>
+          destruct (coloring_range Hc2 c0 A0 Ha) as [Hlo Hhi];
+          destruct (coloring_range Hc1 c0 A0' Hb) as [Hlo' Hhi']
+      end; lia.
+    + match goal with
+      | [Ha : has_cunit cce2 c0 A0, Hb : has_cunit cce2 c0 A0' |- _] =>
+          exact (IH2 c0 A0 A0' Ha Hb)
+      end.
+Qed.
+
+(* `Θ` agrees with the coloring of `cce`. *)
+Definition analysis_context_of (Θ : analysis_context) (cce : ccexp) : Prop :=
+  forall c A, has_cunit cce c A -> A = Θ c.
+
+(* Every colorless unit tree can be colored, starting from any color. *)
+Lemma coloring_exists c1 ce :
+  exists c2 cce, coloring c1 ce c2 cce.
+Proof.
+  revert c1.
+  induction ce as [A Rs e | x ce1 IH1 ce2 IH2]; intros c1.
+  - exists (S c1), (CCunit c1 A Rs e); constructor.
+  - destruct (IH1 c1) as [c2 [cce1 Hc1]].
+    destruct (IH2 c2) as [c3 [cce2 Hc2]].
+    exists c3, (CClink x cce1 cce2); econstructor; eassumption.
+Qed.
+
+Lemma cexp_has_unit ce :
+  exists A, has_unit ce A.
+Proof.
+  induction ce as [A Rs e | x ce1 IH1 ce2 IH2].
+  - exists A; constructor.
+  - destruct IH1 as [A HA]; exists A; apply Has_unit_link1; exact HA.
+Qed.
+
+(* A context agreeing with the coloring, falling back to `d` on colors that
+   name no unit. *)
+Lemma coloring_context {c1 ce c2 cce} :
+  coloring c1 ce c2 cce ->
+  forall d,
+    escapes_ok d ->
+    (forall A, has_unit ce A -> escapes_ok A) ->
+    exists θ,
+      analysis_context_of θ cce /\
+      analysis_context_escape_ok θ.
+Proof.
+  intros Hcol.
+  induction Hcol as [c A Rs e | c1 c2 c3 x e1 e2 cce1 cce2 Hc1 IH1 Hc2 IH2];
+    intros d Hd Hesc.
+  - exists (fun c' => if Nat.eqb c' c then A else d); split.
+    + intros c' A' Hu; inv Hu.
+      cbn beta; rewrite Nat.eqb_refl; reflexivity.
+    + intros c'; cbn beta.
+      destruct (Nat.eqb c' c); [apply Hesc; constructor | exact Hd].
+  - destruct (IH1 d Hd (fun A HA => Hesc A (Has_unit_link1 x e1 e2 A HA)))
+      as [θ1 [Hof1 Hok1]].
+    destruct (IH2 d Hd (fun A HA => Hesc A (Has_unit_link2 x e1 e2 A HA)))
+      as [θ2 [Hof2 Hok2]].
+    exists (fun c' => if Nat.ltb c' c2 then θ1 c' else θ2 c'); split.
+    + intros c' A' Hu; inv Hu; cbn beta.
+      * match goal with
+        | [Hu1 : has_cunit cce1 c' A' |- _] =>
+            destruct (coloring_range Hc1 c' A' Hu1) as [_ Hhi];
+            destruct (Nat.ltb c' c2) eqn:Hb;
+            [exact (Hof1 c' A' Hu1)
+            | exfalso; pose proof (proj1 (Nat.ltb_ge c' c2) Hb); lia]
+        end.
+      * match goal with
+        | [Hu2 : has_cunit cce2 c' A' |- _] =>
+            destruct (coloring_range Hc2 c' A' Hu2) as [Hlo _];
+            destruct (Nat.ltb c' c2) eqn:Hb;
+            [exfalso; pose proof (proj1 (Nat.ltb_lt c' c2) Hb); lia
+            | exact (Hof2 c' A' Hu2)]
+        end.
+    + intros c'; cbn beta.
+      destruct (Nat.ltb c' c2); [apply Hok1 | apply Hok2].
+Qed.
+
+Lemma coloring_closed ce :
+  occurs_free_top ce \subset (Empty_set _) ->
+  (forall A, has_unit ce A -> escapes_ok A) ->
+  exists cce c1 c2 θ,
+    coloring c1 ce c2 cce /\
+    analysis_context_of θ cce /\
+    analysis_context_escape_ok θ.
+Proof.
+  intros Hclose Hesc.
+  destruct (coloring_exists 0 ce) as [c2 [cce Hcol]].
+  destruct (cexp_has_unit ce) as [d Hd].
+  destruct (coloring_context Hcol d (Hesc d Hd) Hesc) as [θ [Hof Hok]].
+  exists cce, 0, c2, θ; auto.
+Qed.
+
+(* A value crossing the boundary has escaped, whoever holds it. *)
+Lemma cboundary_cescaped {c v} :
+  cboundary v ->
+  cescaped c v.
+Proof.
+  intros Htop.
+  destruct v as [A' [c' l'] w].
+  unfold cboundary in Htop.
+  unfold cescaped; intros _; exact Htop.
+Qed.
+
+Lemma cboundary_cescaped_list {c vs} :
+  Forall cboundary vs ->
+  Forall (cescaped c) vs.
+Proof. intros H; induction H; constructor; eauto using cboundary_cescaped. Qed.
+
+(* A value crossing the boundary is bound as `cbinding` requires at a
+     variable holding `AVtop`: foreign values are stood for by `AVtop`, and the
+     unit's own values coming back have escaped. *)
+Lemma cboundary_cbinding {θ c x δ v} :
+  wf_cval θ v ->
+  cboundary v ->
+  (AVtop \in ai_env (θ c) (x, δ)) ->
+  cbinding c (θ c) x δ v.
+Proof.
+  intros Hwf Htop Hx.
+  destruct v as [A' [c' l'] w].
+  pose proof (wf_cval_CTag_inv Hwf) as [HA' _].
+  subst A'.
+  unfold cboundary in Htop.
+  unfold cbinding, cflows; split.
+  - intros Heq; subst c'.
+    right; split; [exact Htop | exact Hx].
+  - intros _; exact Hx.
+Qed.
+
+Lemma cboundary_cbinding_list {θ c xs vs δ ρ ρ'} :
+  Forall (wf_cval θ) vs ->
+  Forall cboundary vs ->
+  (forall x, List.In x xs -> AVtop \in ai_env (θ c) (x, δ)) ->
+  set_lists xs vs ρ = Some ρ' ->
+  Forall2 (fun x v => cbinding c (θ c) x δ v) xs vs.
+Proof.
+  intros Hwf Htop Hx Hset.
+  revert vs ρ' Hwf Htop Hx Hset.
+  induction xs as [| x xs IH]; intros vs ρ' Hwf Htop Hx Hset; simpl in Hset.
+  - destruct vs as [| v vs]; [constructor | discriminate Hset].
+  - destruct vs as [| v vs]; [discriminate Hset |].
+    destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
+    inv Hwf; inv Htop.
+    constructor.
+    + apply cboundary_cbinding; [assumption | assumption | apply Hx; left; reflexivity].
+    + eapply IH; [eassumption | eassumption | | exact Heq].
+      intros y Hy; apply Hx; right; exact Hy.
+Qed.
+
+(* Top-level Checking Semantics for the *Colored* Top-level Expression *)
+(* The colors are already in the tree, so the top-level semantics does not
+   mention `Θ` at all: it just runs each unit at the color preprocessing gave
+   it, and unions the interactions the units record.
+   `Θ` reappears only in the theorems, through `analysis_context_of`. *)
+(* Note that linking is not a call event, so no call string is threaded through the
+   top level: every unit runs in the empty concrete call string, and in the
+   empty abstract binding environment. *)
+Inductive cbstep_top (ρ : cenv) : ccexp -> fuel -> cres -> interactions -> Prop :=
+| CbstepT_link_Res :
+  forall {x cce1 cce2 i1 i2 A c l v r I1 I2},
+    cbstep_top_fuel ρ cce1 i1 (CRes (CTag A c l v)) I1 ->
+    cbstep_top_fuel (M.set x (CTag A c l v) ρ) cce2 i2 r I2 ->
+    cbstep_top ρ (CClink x cce1 cce2) (S (i1 + i2)) r (I1 :|: I2)
+
+| CbstepT_link_OOT :
+  forall {x cce1 cce2 i I1},
+    cbstep_top_fuel ρ cce1 i COOT I1 ->
+    cbstep_top ρ (CClink x cce1 cce2) (S i) COOT I1
+
+with cbstep_top_fuel (ρ : cenv) : ccexp -> fuel -> cres -> interactions -> Prop :=
+| CbstepTF_unit :
+  forall {A c e i Rs r I},
+    cbstep_fuel A c true [] (M.empty _) ρ e i Rs r I ->
+    cbstep_top_fuel ρ (CCunit c A Rs e) i r I
+
+| CbstepTF_link_OOT :
+  forall {x cce1 cce2},
+    cbstep_top_fuel ρ (CClink x cce1 cce2) 0 COOT (Empty_set _)
+
+| CbstepTF_link_Step :
+  forall {x cce1 cce2 i r I},
+    cbstep_top ρ (CClink x cce1 cce2) i r I ->
+    cbstep_top_fuel ρ (CClink x cce1 cce2) (S i) r I.
+
+Hint Constructors cbstep_top : core.
+Hint Constructors cbstep_top_fuel : core.
+
+Scheme cbstep_top_ind' := Minimality for cbstep_top Sort Prop
+with cbstep_top_fuel_ind' := Minimality for cbstep_top_fuel Sort Prop.
+
+(* The step-index is aligned between the two semantics. *)
+Lemma cbstep_fuel_cbstep_top_fuel A I c ρ e j Rs r:
+  cbstep_fuel A c true [] (M.empty _) ρ e j Rs r I ->
+  cbstep_top_fuel ρ (CCunit c A Rs e) j r I.
+Proof. intros; eauto. Qed.
+
+Lemma cbstep_top_fuel_cbstep_fuel A Rs c ρ e j r I:
+  cbstep_top_fuel ρ (CCunit c A Rs e) j r I ->
+  cbstep_fuel A c true [] (M.empty _) ρ e j Rs r I.
+Proof. intros H. fcrush. Qed.
+
+(* The top-level semantics returns at most one value. *)
+Lemma cbstep_top_fuel_deterministic_aux :
+  forall ρ cce i r I,
+    cbstep_top_fuel ρ cce i r I ->
+    forall i' r' I' v v',
+      cbstep_top_fuel ρ cce i' r' I' ->
+      r = CRes v ->
+      r' = CRes v' ->
+      (v = v' /\ i = i' /\ I <--> I').
+Proof.
+  intros ρ cce i r I Hstep.
+  induction Hstep as
+    [ ρ x cce1 cce2 i1 i2 A c l v r I1 I2 Hs1 IH1 Hs2 IH2
+    | ρ x cce1 cce2 i I1 Hs1 IH1
+    | ρ A c e i Rs r I Hs
+    | ρ x cce1 cce2
+    | ρ x cce1 cce2 i r I Htop IHtop ]
+    using cbstep_top_fuel_ind'
+    with (P := fun ρ cce i r I =>
+                 forall i' r' I' v v',
+                   cbstep_top ρ cce i' r' I' ->
+                   r = CRes v -> r' = CRes v' ->
+                   (v = v' /\ i = i' /\ I <--> I'))
+         (P0 := fun ρ cce i r I =>
+                  forall i' r' I' v v',
+                    cbstep_top_fuel ρ cce i' r' I' ->
+                    r = CRes v -> r' = CRes v' ->
+                    (v = v' /\ i = i' /\ I <--> I'));
+    intros i' r' I' v1 v1' Hs' Hr Hr'; subst.
+
+  - (* CbstepT_link_Res: both runs bind the same value, then run the second
+       component in the same environment *)
+    inversion Hs' as [ x' a b j1 j2 A' c' l' v' r'' J1 J2 Hs1' Hs2'
+                     | x' a b j J Hf ]; subst.
+    destruct (IH1 _ _ _ _ _ Hs1' eq_refl eq_refl) as [Heq1 [Hi1 HI1]].
+    unfold CTag in Heq1; inversion Heq1; subst.
+    destruct (IH2 _ _ _ _ _ Hs2' eq_refl eq_refl) as [Hv [Hi2 HI2]].
+    split; [exact Hv | split].
+    + subst; reflexivity.
+    + apply Same_set_Union_compat; assumption.
+
+  - (* CbstepT_link_OOT: no value is returned *)
+    discriminate.
+
+  - (* CbstepTF_unit *)
+    inversion Hs' as [ A' c' e' j' Rs' r'' I'' Hx | x' a b | x' a b j' r'' I'' Hnew ];
+      subst.
+    exact (cbstep_fuel_deterministic v1 v1' Hs Hx).
+
+  - (* CbstepTF_link_OOT: no value is returned *)
+    discriminate.
+
+  - (* CbstepTF_link_Step *)
+    inversion Hs' as [ A' c' e' j' Rs' r'' I'' Hx | x' a b | x' a b j' r'' I'' Hnew ];
+      subst.
+    destruct (IHtop _ _ _ _ _ Hnew eq_refl eq_refl) as [Hv [Hi HI]].
+    split; [exact Hv | split; [f_equal; exact Hi | exact HI]].
+Qed.
+
+Theorem cbstep_top_fuel_deterministic v v' {ρ cce i i' I I'} :
+  cbstep_top_fuel ρ cce i (CRes v) I ->
+  cbstep_top_fuel ρ cce i' (CRes v') I' ->
+  (v = v' /\ i = i' /\ I <--> I').
+Proof.
+  intros H H'.
+  exact (cbstep_top_fuel_deterministic_aux ρ cce i (CRes v) I H i' (CRes v') I' v v' H' eq_refl eq_refl).
+Qed.
+
+(* Every result of the top-level semantics crosses the program boundary. *)
+Lemma cbstep_top_cboundary_res :
+  forall ρ cce i r I,
+    cbstep_top ρ cce i r I ->
+    cboundary_res r.
+Proof.
+  intros ρ cce i r I Hstep.
+  induction Hstep using cbstep_top_ind'
+    with (P := fun ρ cce i r I => cboundary_res r)
+         (P0 := fun ρ cce i r I => cboundary_res r);
+    simpl; auto.
+  eapply cbstep_fuel_cboundary_res; eauto.
+Qed.
+
+Lemma cbstep_top_fuel_cboundary_res ρ cce i r I :
+  cbstep_top_fuel ρ cce i r I ->
+  cboundary_res r.
+Proof.
+  intros Hstep.
+  inv Hstep; simpl; eauto using cbstep_top_cboundary_res, cbstep_fuel_cboundary_res.
+Qed.
+
+(* `analysis_context_of` reads off a single unit, and restricts to subtrees. *)
+Lemma analysis_context_of_unit {Θ Rs A c e} :
+  analysis_context_of Θ (CCunit c A Rs e) ->
+  A = Θ c.
+Proof. intros HΘ; exact (HΘ c A (Has_cunit_unit A Rs c e)). Qed.
+
+Lemma analysis_context_of_link1 {Θ x cce1 cce2} :
+  analysis_context_of Θ (CClink x cce1 cce2) ->
+  analysis_context_of Θ cce1.
+Proof.
+  intros HΘ c A Hunit.
+  exact (HΘ c A (Has_cunit_link1 x cce1 cce2 c A Hunit)).
+Qed.
+
+Lemma analysis_context_of_link2 {Θ x cce1 cce2} :
+  analysis_context_of Θ (CClink x cce1 cce2) ->
+  analysis_context_of Θ cce2.
+Proof.
+  intros HΘ c A Hunit.
+  exact (HΘ c A (Has_cunit_link2 x cce1 cce2 c A Hunit)).
+Qed.
+
+(* A value returned by a linked program agrees with Θ. *)
+Lemma cbstep_top_wf_cres Θ :
+  forall ρ cce i r I,
+    cbstep_top ρ cce i r I ->
+    analysis_context_of Θ cce ->
+    wf_cenv Θ ρ ->
+    wf_cres Θ r.
+Proof.
+  intros ρ cce i r I Hstep.
+  induction Hstep as
+    [ ρ x cce1 cce2 i1 i2 A c l v r I1 I2 Hfuel1 IH1 Hforeign Hfuel2
+    | ρ x cce1 cce2 i I1 Hfuel1 IH1
+    | ρ A c e i Rs r I Hfuel
+    | ρ x cce1 cce2
+    | ρ x cce1 cce2 i r I Htop IHtop ]
+    using cbstep_top_ind'
+    with (P := fun ρ cce i r I =>
+                 analysis_context_of Θ cce ->
+                 wf_cenv Θ ρ ->
+                 wf_cres Θ r)
+         (P0 := fun ρ cce i r I =>
+                  analysis_context_of Θ cce ->
+                  wf_cenv Θ ρ ->
+                  wf_cres Θ r).
+
+  - (* CbstepT_link_Res: the linked value agrees with Θ, so the second unit
+       still runs in a Θ-consistent environment *)
+    intros HΘ Hρ.
+    pose proof (wf_cres_wf_cval (IH1 (analysis_context_of_link1 HΘ) Hρ))
+      as Hclo.
+    pose proof (wf_cenv_set x (CTag A c l v) Hρ Hclo) as Hρx.
+    exact (Hfuel2 (analysis_context_of_link2 HΘ) Hρx).
+
+  - (* CbstepT_link_OOT: no value is returned *)
+    intros HΘ Hρ.
+    apply WF_COOT.
+
+  - (* CbstepTF_unit *)
+    intros HΘ Hρ.
+    pose proof (analysis_context_of_unit HΘ) as Han.
+    eapply (cbstep_fuel_wf_cres Θ A c true _ _ ρ e i Rs r I); eauto.
+
+  - (* CbstepTF_link_OOT: no value is returned *)
+    intros HΘ Hρ.
+    apply WF_COOT.
+
+  - (* CbstepTF_link_Step *)
+    intros HΘ Hρ.
+    exact (IHtop HΘ Hρ).
+Qed.
+
+Lemma cbstep_top_fuel_wf_cres Θ ρ cce i r I :
+  analysis_context_of Θ cce ->
+  wf_cenv Θ ρ ->
+  cbstep_top_fuel ρ cce i r I ->
+  wf_cres Θ r.
+Proof.
+  intros HΘ Hρ Hstep.
+  inv Hstep.
+  - pose proof (analysis_context_of_unit HΘ) as Hana.
+    eapply (cbstep_fuel_wf_cres Θ A); eauto.
+  - apply WF_COOT.
+  - match goal with
+    | [Hs : cbstep_top _ _ _ _ _ |- _] =>
+        exact (cbstep_top_wf_cres Θ _ _ _ _ _ Hs HΘ Hρ)
+    end.
+Qed.
+
+
+(* Top-level Closure Property *)
+(* Each unit of the linked program respects *every* unit's internal set: the
+   per-unit theorem applies at each `CCunit`, and linking only unions what the
+   two sides recorded.  *)
+Lemma cbstep_top_approx_int Θ :
+  forall ρ cce i r I,
+    cbstep_top ρ cce i r I ->
+    analysis_context_of Θ cce ->
+    wf_cenv Θ ρ ->
+    forall c0, approx_int c0 (ai_int (Θ c0)) I.
+Proof.
+  intros ρ cce i r I Hstep.
+  induction Hstep as
+    [ ρ x cce1 cce2 i1 i2 A c l v r I1 I2 Hfuel1 IH1 Hforeign Hfuel2
+    | ρ x cce1 cce2 i I1 Hfuel1 IH1
+    | ρ A c e i Rs r I Hfuel
+    | ρ x cce1 cce2
+    | ρ x cce1 cce2 i r I Htop IHtop ]
+    using cbstep_top_ind'
+    with (P := fun ρ cce i r I =>
+                 analysis_context_of Θ cce ->
+                 wf_cenv Θ ρ ->
+                 forall c0, approx_int c0 (ai_int (Θ c0)) I)
+         (P0 := fun ρ cce i r I =>
+                  analysis_context_of Θ cce ->
+                  wf_cenv Θ ρ ->
+                  forall c0, approx_int c0 (ai_int (Θ c0)) I).
+
+  -
+    (* CbstepT_link_Res *)
+    intros HΘ Hρ c0.
+    pose proof (analysis_context_of_link1 HΘ) as HΘ1.
+    pose proof (analysis_context_of_link2 HΘ) as HΘ2.
+    pose proof (wf_cres_wf_cval
+                  (cbstep_top_fuel_wf_cres Θ ρ cce1 i1 _ I1 HΘ1 Hρ Hfuel1))
+      as Hclo.
+    pose proof (wf_cenv_set x (CTag A c l v) Hρ Hclo) as Hρx.
+    eapply approx_int_union; eauto.
+
+  - (* CbstepT_link_OOT: only the first unit ran *)
+    intros HΘ Hρ c0.
+    exact (IH1 (analysis_context_of_link1 HΘ) Hρ c0).
+
+  - (* CbstepTF_unit: hand off to the per-unit theorem *)
+    intros HΘ Hρ c0.
+    pose proof (analysis_context_of_unit HΘ) as Han.
+    symmetry in Han.
+    eapply cbstep_fuel_approx_int_handover; eauto.
+
+  - (* CbstepTF_link_OOT: nothing is recorded *)
+    intros HΘ Hρ c0.
+    apply approx_int_empty.
+
+  - (* CbstepTF_link_Step *)
+    intros HΘ Hρ c0.
+    exact (IHtop HΘ Hρ c0).
+Qed.
+
+Lemma cbstep_top_fuel_approx_int Θ ρ cce i r I :
+  cbstep_top_fuel ρ cce i r I ->
+  analysis_context_of Θ cce ->
+  wf_cenv Θ ρ ->
+  forall c0, approx_int c0 (ai_int (Θ c0)) I.
+Proof.
+  intros Hstep HΘ Hρ c0.
+  inv Hstep.
+  - pose proof (analysis_context_of_unit HΘ) as Han.
+    symmetry in Han.
+    eapply cbstep_fuel_approx_int_handover; eauto.
+  - apply approx_int_empty.
+  - eapply cbstep_top_approx_int; eauto.
+Qed.
+
+Section LRTop.
+
+  (* Cross-language Logical Relations *)
+
+  Variable θ : analysis_context.
+  Hypothesis θ_escape_ok : analysis_context_escape_ok θ.
+
+  Definition E_top' (P : nat -> wval -> clval -> Prop) (i : nat) (ρ1 : env) (e1 : exp) (ρ2 : cenv) (e2 : ccexp) : Prop :=
+    forall j1 r1,
+      j1 <= i ->
+      bstep_fuel ρ1 e1 j1 r1 ->
+      exists j2 r2 I2,
+        cbstep_top_fuel ρ2 e2 j2 r2 I2 /\
+        R' P (i - j1) r1 r2.
+
+  (* Related values that cross the program boundary. *)
+  Definition V_top i v1 v2 := V θ i v1 v2 /\ cboundary v2.
+
+  Definition R_top := R' V_top.
+  Definition E_top := E_top' V_top.
+
+  Lemma V_V_top i v1 v2 :
+    cboundary v2 ->
+    (V θ i v1 v2 <-> V_top i v1 v2).
+  Proof. unfold V_top; tauto. Qed.
+
+  Lemma R_R_top :
+    forall i r1 r2,
+      cboundary_res r2 ->
+      (R θ i r1 r2 <-> R_top i r1 r2).
+  Proof.
+    unfold R, R_top, R', cboundary_res.
+    intros.
+    split; destruct r1; destruct r2; try contradiction;
+      intros; eauto;
+      eapply V_V_top; eauto.
+  Qed.
+
+  Lemma E_E_top c A Rs i ρ1 ρ2 e :
+    E θ A c true i ρ1 [] (M.empty _) ρ2 e Rs ->
+    E_top i ρ1 e ρ2 (CCunit c A Rs e).
+  Proof.
+    unfold E, E_top, E', E_top'.
+    intros.
+    edestruct H as [j2 [r2 [I2 [Hcbstep HR]]]]; eauto.
+    exists j2, r2, I2; split; eauto.
+    eapply R_R_top; eauto.
+    eapply cbstep_fuel_cboundary_res; eauto.
+  Qed.
+
+  Lemma E_top_E c A Rs i ρ1 ρ2 e :
+    E_top i ρ1 e ρ2 (CCunit c A Rs e) ->
+    E θ A c true i ρ1 [] (M.empty _) ρ2 e Rs.
+  Proof.
+    unfold E, E_top, E', E_top'.
+    intros.
+    edestruct H as [j2 [r2 [I2 [Hcbstep HR]]]]; eauto.
+    exists j2, r2, I2; split; eauto.
+    eapply cbstep_top_fuel_cbstep_fuel; eauto.
+    eapply R_R_top; eauto.
+    eapply cbstep_top_fuel_cboundary_res; eauto.
+  Qed.
+
+  Definition G_top i Γ1 ρ1 ρ2 :=
+    wf_env Γ1 ρ1 /\
+      wf_cenv θ ρ2 /\
+      forall x,
+        (x \in Γ1) ->
+        exists v1 v2,
+          M.get x ρ1 = Some v1 /\
+            M.get x ρ2 = Some v2 /\
+            V_top i v1 v2.
+
+  Definition imports_unknown (A : analysis_result) (Γ : vars) : Prop :=
+    forall x,
+      (x \in Γ) ->
+      AVtop \in ai_env A (x, []).
+
+  Lemma G_top_G {i Γ1 ρ1 ρ2} :
+    G_top i Γ1 ρ1 ρ2 ->
+    forall c,
+      imports_unknown (θ c) Γ1 ->
+      G θ c i Γ1 ρ1 (M.empty _) ρ2.
+  Proof.
+    unfold G_top, G, imports_unknown.
+    intros [Hwf1 [Hwf2 HG]] c Htop.
+    split; [exact Hwf1 | split; [exact Hwf2 | split; [| split; [| split]]]].
+    - constructor; intros x v Hx Hget.
+      exists AVtop; split; [apply Htop; exact Hx | constructor].
+    - intros x v Hx Hget.
+      destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 [_ HB]]]]].
+      rewrite Hg2 in Hget; inv Hget.
+      apply cboundary_cescaped; exact HB.
+    - intros x v Hx Hget.
+      destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 [HV HB]]]]].
+      rewrite Hg2 in Hget; inv Hget.
+      apply cboundary_cbinding;
+        [eapply V_wf_cval_r; eauto | exact HB | apply Htop; exact Hx].
+    - intros x Hx.
+      destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 [HV HB]]]]].
+      exists v1, v2; auto.
+  Qed.
+
+  Lemma G_top_wf_env_l i Γ1 ρ1 ρ2 :
+    G_top i Γ1 ρ1 ρ2 ->
+    wf_env Γ1 ρ1.
+  Proof. unfold G_top. intros; tauto. Qed.
+
+  Lemma G_top_wf_cenv_r i Γ1 ρ1 ρ2 :
+    G_top i Γ1 ρ1 ρ2 ->
+    wf_cenv θ ρ2.
+  Proof. unfold G_top. intros; tauto. Qed.
+
+  Lemma G_top_subset i Γ1 ρ1 Γ2 ρ2 :
+    G_top i Γ1 ρ1 ρ2 ->
+    Γ2 \subset Γ1 ->
+    G_top i Γ2 ρ1 ρ2.
+  Proof.
+    unfold G_top.
+    intros [Hwf1 [Hwf2 HG]] Hsub.
+    split; [eapply wf_env_subset; eauto | split; [exact Hwf2 |]].
+    intros x Hx; apply HG; apply Hsub; exact Hx.
+  Qed.
+
+  (* Top-level Monotonicity Lemmas *)
+  Lemma V_top_mono i :
+    forall {j v1 v2},
+      V_top i v1 v2 ->
+      j <= i ->
+      V_top j v1 v2.
+  Proof.
+    intros.
+    eapply V_V_top; eauto.
+    fcrush.
+    eapply V_mono; eauto.
+    eapply V_V_top; eauto.
+    fcrush.
+  Qed.
+
+  Lemma V_top_mono_Forall {vs1 vs2} i j :
+    Forall2 (V_top i) vs1 vs2 ->
+    j <= i ->
+    Forall2 (V_top j) vs1 vs2.
+  Proof.
+    intros H.
+    revert j.
+    induction H; simpl; intros; auto.
+    constructor; eauto.
+    eapply V_top_mono; eauto.
+  Qed.
+
+  Lemma R_top_mono {r1 r2} i j :
+    R_top i r1 r2 ->
+    j <= i ->
+    R_top j r1 r2.
+  Proof.
+    unfold R.
+    intros.
+    destruct r1; auto.
+    destruct r2; auto.
+    eapply V_top_mono; eauto.
+  Qed.
+
+  Lemma E_top_mono {ρ1 ρ2 e1 e2} i j:
+    E_top i ρ1 e1 ρ2 e2 ->
+    j <= i ->
+    E_top j ρ1 e1 ρ2 e2.
+  Proof.
+    unfold E_top, E_top'.
+    intros.
+    destruct (H j1 r1) as [j2 [r2 [I2 [Hr2 HR]]]]; auto; try lia.
+    exists j2, r2, I2; split; eauto.
+    apply R_top_mono with (i - j1); try lia; auto.
+  Qed.
+
+  Lemma G_top_mono {Γ1 ρ1 ρ2} i j:
+    G_top i Γ1 ρ1 ρ2 ->
+    j <= i ->
+    G_top j Γ1 ρ1 ρ2.
+  Proof.
+    unfold G_top.
+    intros [Hwf1 [Hwf2 HG]] Hj.
+    split; [exact Hwf1 | split; [exact Hwf2 |]].
+    intros x Hx.
+    destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 HV]]]].
+    exists v1, v2.
+    split; [exact Hg1 | split; [exact Hg2 | eapply V_top_mono; eauto]].
+  Qed.
+
+End LRTop.
+
+Section Top.
+  (* Top Level Relation and Theorem *)
+
+  Definition trans_correct_top e ce :=
+    (occurs_free_top ce) \subset (occurs_free e) /\
+      (forall A, has_unit ce A -> escapes_ok A) /\
+      forall θ cce c1 c2,
+        coloring c1 ce c2 cce ->
+        analysis_context_of θ cce ->
+        analysis_context_escape_ok θ ->
+        forall i ρ1 ρ2,
+          G_top θ i (occurs_free e) ρ1 ρ2 ->
+          E_top θ i ρ1 e ρ2 cce.
+
+  Lemma trans_correct_top_subset e ce :
+    trans_correct_top e ce ->
+    (occurs_free_top ce) \subset (occurs_free e).
+  Proof. unfold trans_correct_top. fcrush. Qed.
+
+  Theorem top A e Rs :
+    acheck A [] (M.empty _) e Rs ->
+    escapes_ok A ->
+    Rs \subset (ai_esc A) ->
+    imports_unknown A (occurs_free e) ->
+    trans_correct_top e (CEunit A Rs e).
+  Proof.
+    unfold trans_correct_top, imports_unknown.
+    intros Hack Hesc Hsub Himp; intros.
+    split; [| split]; intros.
+    apply occurs_free_top_cexp; eauto.
+    { (* the only unit is `A` *)
+      inv H; exact Hesc. }
+    inv H.
+
+    assert (Hwa : well_annotated A c1 (occurs_free e) e).
+    {
+      eapply fundamental_property; eauto.
+      unfold analysis_context_escape_ok.
+      eapply well_scoped_intro; eauto.
+      fcrush.
+    }
+
+    eapply E_E_top; eauto.
+    eapply (proj2 Hwa); eauto.
+
+    - unfold analysis_context_of in *.
+      symmetry.
+      eapply H0; eauto.
+    - unfold acalls_of; simpl.
+      rewrite truncate_empty; auto.
+    - eapply G_top_G; eauto.
+      intros y Hy.
+      rewrite <- (H0 c1 A (Has_cunit_unit A Rs c1 e)).
+      apply Himp; exact Hy.
+  Qed.
+
+End Top.
+
+Section Adequacy.
+
+  (* Note that adequacy applies for the colored semantics and objects. *)
+
+  Theorem adequacy e ce:
+    trans_correct_top e ce ->
+    forall θ cce c1 c2,
+      coloring c1 ce c2 cce ->
+      analysis_context_of θ cce ->
+      analysis_context_escape_ok θ ->
+      forall ρ1 ρ2,
+        (forall k, G_top θ k (occurs_free e) ρ1 ρ2) ->
+        forall j1 r1,
+          bstep_fuel ρ1 e j1 r1 ->
+          exists j2 r2 I2,
+            cbstep_top_fuel ρ2 cce j2 r2 I2 /\
+              (forall k, R_top θ k r1 r2).
+  Proof.
+    intros [HS [Hunits HT]] θ cce c1 c2 Hcol Hθ Hesc ρ1 ρ2 HG j1 r1 Hstep.
+
+    (* the run of the target, from the relation at index `j1` *)
+    assert (HE : E_top θ j1 ρ1 e ρ2 cce) by (eapply HT; eauto).
+    destruct (HE j1 r1 ltac:(lia) Hstep) as [j2 [r2 [I2 [Hstep2 HR]]]].
+    exists j2, r2, I2; split; [exact Hstep2 |].
+
+    (* the results are related at every index `k`, from the relation at
+       index `j1 + k` and the determinism of the target *)
+    intros k.
+    assert (HE' : E_top θ (j1 + k) ρ1 e ρ2 cce) by (eapply HT; eauto).
+    destruct (HE' j1 r1 ltac:(lia) Hstep) as [j2' [r2' [I2' [Hstep2' HR']]]].
+    unfold R_top.
+    destruct r1 as [| v1], r2 as [| v2], r2' as [| v2'];
+      cbn in HR, HR' |- *; try contradiction; auto.
+    replace (j1 + k - j1) with k in HR' by lia.
+    rewrite (proj1 (cbstep_top_fuel_deterministic v2 v2' Hstep2 Hstep2')).
+    exact HR'.
+  Qed.
+
+  Theorem adequacy_closed e ce :
+    trans_correct_top e ce ->
+    occurs_free e \subset (Empty_set _) ->
+    forall θ cce c1 c2,
+      coloring c1 ce c2 cce ->
+      analysis_context_of θ cce ->
+      analysis_context_escape_ok θ ->
+      forall j1 r1,
+        bstep_fuel (M.empty _) e j1 r1 ->
+        exists j2 r2 I2,
+          cbstep_top_fuel (M.empty _) cce j2 r2 I2 /\
+            (forall k, R_top θ k r1 r2).
+  Proof.
+    intros Htc Hclosed θ cce c1 c2 Hcol Hθ Hesc j1 r1 Hstep.
+    eapply adequacy; eauto.
+
+    (* the empty environments are related at every index *)
+    intros k.
+    split; [| split].
+    - constructor.
+      + intros x v Hget; rewrite M.gempty in Hget; discriminate.
+      + intros x Hx; apply Hclosed in Hx; inv Hx.
+    - constructor.
+      intros x v Hget; rewrite M.gempty in Hget; discriminate.
+    - intros x Hx; apply Hclosed in Hx; inv Hx.
+  Qed.
+
+  Theorem adequacy2 e ce:
+    trans_correct_top e ce ->
+
+    exists θ cce c1 c2,
+      coloring c1 ce c2 cce /\
+      analysis_context_of θ cce /\
+      analysis_context_escape_ok θ /\
+
+      forall ρ1 ρ2,
+        (forall k, G_top θ k (occurs_free e) ρ1 ρ2) ->
+
+        forall j1 r1,
+          bstep_fuel ρ1 e j1 r1 ->
+
+          exists j2 r2 I2,
+            cbstep_top_fuel ρ2 cce j2 r2 I2 /\
+              (forall k, R_top θ k r1 r2).
+  Proof.
+    intros Htc.
+    pose proof (proj1 (proj2 Htc)) as Hunits.
+
+    (* color `ce`, and pick a context agreeing with the coloring *)
+    destruct (coloring_exists 0 ce) as [c2 [cce Hcol]].
+    destruct (cexp_has_unit ce) as [d Hd].
+    destruct (coloring_context Hcol d (Hunits d Hd) Hunits) as [θ [Hθ Hesc]].
+    exists θ, cce, 0, c2.
+    split; [exact Hcol | split; [exact Hθ | split; [exact Hesc |]]].
+
+    intros ρ1 ρ2 HG j1 r1 Hstep.
+    eapply adequacy; eassumption.
+  Qed.
+
+  Theorem adequacy_closed2 e ce :
+    trans_correct_top e ce ->
+    occurs_free e \subset (Empty_set _) ->
+
+    exists θ cce c1 c2,
+      coloring c1 ce c2 cce /\
+      analysis_context_of θ cce /\
+      analysis_context_escape_ok θ /\
+
+      forall j1 r1,
+        bstep_fuel (M.empty _) e j1 r1 ->
+
+        exists j2 r2 I2,
+          cbstep_top_fuel (M.empty _) cce j2 r2 I2 /\
+            (forall k, R_top θ k r1 r2).
+  Proof.
+    intros Htc Hclosed.
+    destruct (adequacy2 e ce Htc)
+      as [θ [cce [c1 [c2 [Hcol [Hθ [Hesc Hrun]]]]]]].
+    exists θ, cce, c1, c2.
+    split; [exact Hcol | split; [exact Hθ | split; [exact Hesc |]]].
+
+    intros j1 r1 Hstep.
+    eapply Hrun; [| exact Hstep].
+
+    (* the empty environments are related at every index *)
+    intros k.
+    split; [| split].
+    - constructor.
+      + intros x v Hget; rewrite M.gempty in Hget; discriminate.
+      + intros x Hx; apply Hclosed in Hx; inv Hx.
+    - constructor.
+      intros x v Hget; rewrite M.gempty in Hget; discriminate.
+    - intros x Hx; apply Hclosed in Hx; inv Hx.
+  Qed.
+
+End Adequacy.
+
+Section BehaviorRefinement.
+
+  (* Behavioral Refinement *)
+  Inductive val_ref : wval -> clval -> Prop :=
+  | Ref_TAG :
+    forall l v1 A c v2,
+      val_ref' v1 v2 ->
+      val_ref (Tag l v1) (CTag A c l v2)
+
+  with val_ref' : val -> cval -> Prop :=
+  | Ref_Vfun :
+    forall f ρ1 xs e β2 ρ2,
+      val_ref' (Vfun f ρ1 xs e) (CVfun f β2 ρ2 xs e)
+
+  | Ref_Vconstr_nil :
+    forall t,
+      val_ref' (Vconstr t []) (CVconstr t [])
+
+  | Ref_Vconstr_cons :
+    forall t v1 v2 vs1 vs2,
+      val_ref v1 v2 ->
+      val_ref' (Vconstr t vs1) (CVconstr t vs2) ->
+      val_ref' (Vconstr t (v1 :: vs1)) (CVconstr t (v2 :: vs2)).
+
+  Hint Constructors val_ref : core.
+  Hint Constructors val_ref' : core.
+
+  Scheme val_ref_mut := Induction for val_ref Sort Prop
+  with val_ref'_mut := Induction for val_ref' Sort Prop.
+
+  Lemma val_ref_Vconstr t l A c vs1 vs2 :
+    Forall2 val_ref vs1 vs2 ->
+    val_ref (Tag l (Vconstr t vs1)) (CTag A c l (CVconstr t vs2)).
+  Proof.
+    intros Hvs.
+    apply Ref_TAG.
+    induction Hvs as [| v1 v2 vs1' vs2' Hv Hvs' IHvs'].
+    - apply Ref_Vconstr_nil.
+    - apply Ref_Vconstr_cons; assumption.
+  Qed.
+
+  (* Related values agree on their shape: labels, code, and constructor tags. *)
+  Lemma V_val_ref_aux {θ v1} :
+    wf_val v1 ->
+    forall v2, (forall i, V θ i v1 v2) -> val_ref v1 v2.
+  Proof.
+    intros Hwf.
+    induction Hwf as [l w Hw IHw
+                     | f ρ xs e Γ Hρ IHρ Hfv
+                     | t
+                     | t v vs Hv IHv Hvs IHvs
+                     | Γ ρ Hget IHget Hdom]
+      using wf_val_mut
+      with (P0 := fun w _ =>
+                    forall t vs1,
+                      w = Vconstr t vs1 ->
+                      forall vs2,
+                        (forall i, Forall2 (V θ i) vs1 vs2) ->
+                        Forall2 val_ref vs1 vs2)
+           (P1 := fun _ _ _ => True).
+    - (* WF_TAG *)
+      intros v2 HV.
+      destruct v2 as [A2 [c2 l2] w2].
+      pose proof (HV 0) as HV0; simpl in HV0.
+      destruct HV0 as [_ [_ [<- HV0]]].
+      destruct w as [f1 ρ1 xs1 e1 | t1 vs1];
+        destruct w2 as [f2 ρ2 xs2 e2 | t2 vs2];
+        simpl in HV0; try contradiction.
+      + destruct HV0 as [<- [<- [<- _]]].
+        apply Ref_TAG; apply Ref_Vfun.
+        (*
+      + destruct HV0 as [<- _].
+        apply val_ref_Vconstr.
+        apply (IHw t1 vs1 eq_refl).
+        intros i.
+        destruct (V_Vconstr_inv θ (HV (S i))) as [c' [vs2' [Heq [_ [_ [_ HVs]]]]]].
+        unfold CTag in Heq; inversion Heq; subst.
+        exact HVs.
+*)
+    - (* WF_Vfun *)
+      intros t vs1 Heq; discriminate Heq.
+    - (* WF_Vconstr_nil *)
+      intros t' vs1 Heq vs2 HVs.
+      injection Heq as <- <-.
+      destruct vs2 as [| v2 vs2']; [constructor |].
+      specialize (HVs 0); fcrush.
+    - (* WF_Vconstr *)
+      intros t' vs1 Heq vs2 HVs.
+      injection Heq as <- <-.
+      destruct vs2 as [| v2 vs2'].
+      + specialize (HVs 0); fcrush.
+      + constructor.
+        * apply IHv; intros i.
+          pose proof (HVs i) as HVi; inversion HVi; assumption.
+        * apply (IHvs t vs eq_refl); intros i.
+          pose proof (HVs i) as HVi; inversion HVi; assumption.
+    - (* WF_env *)
+      exact I.
+  Qed.
+
+  Theorem V_val_ref {θ v1 v2} :
+    (forall i, V θ i v1 v2) ->
+    val_ref v1 v2.
+  Proof.
+    intros H.
+    eapply V_val_ref_aux; [eapply V_wf_val_l; exact (H 0) | exact H].
+  Qed.
+
+  Theorem V_top_val_ref {θ v1 v2} :
+    (forall i, V_top θ i v1 v2) ->
+    val_ref v1 v2.
+  Proof.
+    intros H.
+    apply (@V_val_ref θ).
+    intros i; exact (proj1 (H i)).
+  Qed.
+
+End BehaviorRefinement.
+
+Section Linking.
+  (* Linking Preservation *)
+
+  Lemma coloring_link_inv {c1 x e1 e2 c3 cce} :
+    coloring c1 (CElink x e1 e2) c3 cce ->
+    exists c2 cce1 cce2,
+      cce = CClink x cce1 cce2 /\
+        coloring c1 e1 c2 cce1 /\
+        coloring c2 e2 c3 cce2.
+  Proof.
+    intros Hcol.
+    inv Hcol.
+    do 3 eexists; split; [reflexivity | split; eassumption].
+  Qed.
+
+  Lemma coloring_has_unit {c1 ce c2 cce} :
+    coloring c1 ce c2 cce ->
+    forall c A, has_cunit cce c A -> has_unit ce A.
+  Proof.
+    intros Hcol.
+    induction Hcol as [c A Rs e | c1 c2 c3 x e1 e2 cce1 cce2 Hc1 IH1 Hc2 IH2];
+      intros c0 A0 Hu.
+    - inv Hu.
+      apply Has_unit_unit.
+    - inv Hu.
+      + apply Has_unit_link1; eapply IH1; eassumption.
+      + apply Has_unit_link2; eapply IH2; eassumption.
+  Qed.
+
+  (* Every color handed out by the coloring names a unit. *)
+  Lemma coloring_surj {c1 ce c2 cce} :
+    coloring c1 ce c2 cce ->
+    forall c, c1 <= c < c2 -> exists A, has_cunit cce c A.
+  Proof.
+    intros Hcol.
+    induction Hcol as [c A Rs e | c1 c2 c3 x e1 e2 cce1 cce2 Hc1 IH1 Hc2 IH2];
+      intros c0 Hc0.
+    - exists A.
+      assert (Heq : c0 = c) by lia.
+      subst c0.
+      apply Has_cunit_unit.
+    - destruct (Nat.lt_ge_cases c0 c2) as [Hlt | Hge].
+      + assert (Hc0' : c1 <= c0 < c2) by lia.
+        destruct (IH1 c0 Hc0') as [A HA].
+        exists A; apply Has_cunit_link1; exact HA.
+      + assert (Hc0' : c2 <= c0 < c3) by lia.
+        destruct (IH2 c0 Hc0') as [A HA].
+        exists A; apply Has_cunit_link2; exact HA.
+  Qed.
+
+  (* The environment relation for the first component: the closure `f` is
+   unused. *)
+  Lemma G_top_link1 θ i f x e1 e2 ρ1 ρ2 :
+    ~ (f \in occurs_free e1) ->
+    G_top θ i (occurs_free (link f x e1 e2)) ρ1 ρ2 ->
+    G_top θ i (occurs_free e1) (M.set f (Tag l0 (Vfun f ρ1 [] e1)) ρ1) ρ2.
+  Proof.
+    intros Hf [Hwf1 [Hwf2 HG]].
+    refine (conj _ (conj Hwf2 _)).
+    - eapply wf_env_subset; [exact (link_wf_env_fun Hwf1 Hf) |].
+      intros y Hy.
+      apply Union_intror.
+      apply link_free_e1; assumption.
+    - intros y Hy.
+      destruct (HG y (link_free_e1 f x e1 e2 Hf y Hy)) as [w1 [w2 [Hget1 [Hget2 HVw]]]].
+      exists w1, w2.
+      split; [| split; [exact Hget2 | exact HVw]].
+      rewrite M.gso by (intros Heq; subst y; contradiction).
+      exact Hget1.
+  Qed.
+
+  (* The environment relation for the second component: the result of the
+   first component, which crosses the boundary, is bound to `x`. *)
+  Lemma G_top_link2 θ i j f x e1 e2 ρ1 ρ2 v1 v2 :
+    j <= i ->
+    ~ (f \in occurs_free e1) ->
+    ~ (f \in occurs_free e2) ->
+    G_top θ i (occurs_free (link f x e1 e2)) ρ1 ρ2 ->
+    V_top θ j v1 v2 ->
+    G_top θ j (occurs_free e2)
+      (M.set x v1 (M.set f (Tag l0 (Vfun f ρ1 [] e1)) ρ1))
+      (M.set x v2 ρ2).
+  Proof.
+    intros Hj Hf1 Hf [Hwf1 [Hwf2 HG]] [HV HB].
+    assert (Hwfv1 : wf_val v1) by (eapply V_wf_val_l; eauto).
+    assert (Hwfv2 : wf_cval θ v2) by (eapply V_wf_cval_r; eauto).
+    refine (conj _ (conj _ _)).
+    - eapply wf_env_subset.
+      + eapply wf_env_set; [exact (link_wf_env_fun Hwf1 Hf1) | exact Hwfv1].
+      + intros y Hy.
+        destruct (M.elt_eq x y) as [Hxy | Hxy].
+        * subst y; apply Union_introl; apply In_singleton.
+        * apply Union_intror; apply Union_intror.
+          apply link_free_e2; assumption.
+    - apply wf_cenv_set; [exact Hwf2 | exact Hwfv2].
+    - intros y Hy.
+      destruct (M.elt_eq x y) as [Hxy | Hxy].
+      + subst y.
+        exists v1, v2.
+        rewrite !M.gss.
+        exact (conj eq_refl (conj eq_refl (conj HV HB))).
+      + destruct (HG y (link_free_e2 f x e1 e2 Hf y Hy Hxy)) as [w1 [w2 [Hget1 [Hget2 HVw]]]].
+        exists w1, w2.
+        split; [| split].
+        * rewrite M.gso by (intros Heq; subst y; contradiction).
+          rewrite M.gso by (intros Heq; subst y; contradiction).
+          exact Hget1.
+        * rewrite M.gso by (intros Heq; subst y; contradiction).
+          exact Hget2.
+        * eapply V_top_mono; [exact HVw | exact Hj].
+  Qed.
+
+  Theorem preserves_linking f x e1 e1' e2 e2' :
+    f <> x ->
+    ~ (f \in occurs_free e1) ->
+    ~ (f \in occurs_free e2) ->
+    trans_correct_top e1 e1' ->
+    trans_correct_top e2 e2' ->
+    trans_correct_top (link f x e1 e2) (clink x e1' e2').
+  Proof.
+    intros Hfx Hf1 Hf2 [Hfree1 [Hunits1 He1]] [Hfree2 [Hunits2 He2]].
+    split; [| split].
+    - intros y Hy.
+      unfold Ensembles.In, clink in Hy.
+      inv Hy.
+      + apply link_free_e1; [exact Hf1 | apply Hfree1; assumption].
+      + apply link_free_e2; [exact Hf2 | apply Hfree2; assumption | assumption].
+    - (* the units of a link are those of its components *)
+      intros A Hu.
+      unfold clink in Hu.
+      inv Hu; [apply Hunits1 | apply Hunits2]; assumption.
+    - intros θ cce c1 c3 Hcol Hθ Hesc_ok i ρ1 ρ2 HG.
+      destruct (coloring_link_inv Hcol) as [c2 [cce1 [cce2 [Heq [Hcol1 Hcol2]]]]].
+      subst cce.
+      pose proof (analysis_context_of_link1 Hθ) as Hθ1.
+      pose proof (analysis_context_of_link2 Hθ) as Hθ2.
+      unfold E_top, E_top'.
+      intros j1 r1 Hj1 Hstep.
+      destruct (bstep_link_inv Hstep) as [HOOT | [ca [cb [v [Heqj [Hs1 Hs2]]]]]].
+      + (* out of time: so is the linked program, right away *)
+        subst r1.
+        exists 0, COOT, (Empty_set _).
+        split; [apply CbstepTF_link_OOT | exact I].
+      + subst j1.
+        (* run the first component *)
+        pose proof (He1 θ cce1 c1 c2 Hcol1 Hθ1 Hesc_ok i _ ρ2
+                      (G_top_link1 θ i f x e1 e2 ρ1 ρ2 Hf1 HG)) as HE1.
+        destruct (HE1 ca (Res v) ltac:(lia) Hs1) as [j2 [r2 [I2 [Hc1 HR1]]]].
+        destruct r2 as [| v2]; [destruct HR1 |].
+        (* run the second component with its result bound to `x` *)
+        pose proof (G_top_link2 θ i (i - ca) f x e1 e2 ρ1 ρ2 v v2
+                      ltac:(lia) Hf1 Hf2 HG HR1) as HG2.
+        pose proof (He2 θ cce2 c2 c3 Hcol2 Hθ2 Hesc_ok (i - ca) _ _ HG2) as HE2.
+        destruct (HE2 cb r1 ltac:(lia) Hs2) as [j3 [r3 [I3 [Hc2 HR2]]]].
+        destruct v2 as [A [c l] w].
+        exists (S (S (j2 + j3))), r3, (I2 :|: I3).
+        split.
+        * apply CbstepTF_link_Step.
+          eapply CbstepT_link_Res; [exact Hc1 | exact Hc2].
+        * apply (R_top_mono θ (i - ca - cb)); [exact HR2 | lia].
+  Qed.
+
+End Linking.
