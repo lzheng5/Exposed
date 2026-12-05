@@ -7,9 +7,13 @@ Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util.
-From SemAnnotate Require Import LabeledANF SimpleCFA.
+From SemAnnotate Require Import LabeledANF CFABase.
 
-(* Some Indepedent Properties for the Simple Value Set Analysis *)
+(* Closure properties of interaction sets, independent of any particular
+   analysis or checking semantics: they only rely on `CFABase.v`.  The
+   theorems connecting them to a checking semantics (`cbstep_fuel_closed`,
+   `cbstep_top_respect`, ...) live with that semantics, in `SimpleCFA.v` and
+   `kCFA.v`, under "Top-level Closure Property". *)
 
 Section Closure.
   (* Closure Properties *)
@@ -387,34 +391,9 @@ Section Closure.
         exact (Hec Hc1 Hc).
   Qed.
 
-  Corollary approx_int_closed c AI I :
+  Theorem approx_int_closed c AI I :
     approx_int c AI I ->
     internals_closed (ainternals_of AI) c I.
   Proof. eauto using approx_int_respect, interactions_respect_closed. Qed.
-
-  Lemma cbstep_fuel_closed A c bdr ρ e i Rs r I :
-    cbstep_fuel A c bdr ρ e i Rs r I ->
-    internals_closed (ainternals_of (ai_int A)) c I.
-  Proof.
-    intros.
-    inv H.
-    - eapply internals_closed_empty; eauto.
-    - eapply approx_int_closed; eauto.
-  Qed.
-
-  Lemma cbstep_top_respect Θ :
-    forall ρ cce i r I,
-      cbstep_top ρ cce i r I ->
-      analysis_context_of Θ cce ->
-      wf_cenv Θ ρ ->
-      forall c0, interactions_respect (ainternals_of (ai_int (Θ c0))) c0 I.
-  Proof. intros; eauto using approx_int_respect, cbstep_top_approx_int. Qed.
-
-  Lemma cbstep_top_fuel_respect Θ ρ cce i r I :
-    cbstep_top_fuel ρ cce i r I ->
-    analysis_context_of Θ cce ->
-    wf_cenv Θ ρ ->
-    forall c0, interactions_respect (ainternals_of (ai_int (Θ c0))) c0 I.
-  Proof. intros; eauto using approx_int_respect, cbstep_top_fuel_approx_int. Qed.
 
 End Closure.

@@ -61,8 +61,10 @@ theories/ArityAnnotate/Comp.v
 -Q theories/SemAnnotate SemAnnotate
 theories/SemAnnotate/LabeledANF.v
 theories/SemAnnotate/Label.v
+theories/SemAnnotate/CFABase.v
+theories/SemAnnotate/CFAProp.v
 theories/SemAnnotate/SimpleCFA.v
-theories/SemAnnotate/SimpleCFAProp.v
+theories/SemAnnotate/kCFA.v
 theories/SemAnnotate/SimpleWebAssign.v
 theories/SemAnnotate/Rewrite.v
 theories/SemAnnotate/Comp.v

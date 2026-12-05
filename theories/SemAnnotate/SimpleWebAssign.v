@@ -7,7 +7,7 @@ Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util.
-From SemAnnotate Require Import LabeledANF SimpleCFA.
+From SemAnnotate Require Import LabeledANF CFABase SimpleCFA.
 From LambdaWeb Require Import Base.
 
 Module An := SimpleCFA.
@@ -32,10 +32,10 @@ Definition web_map := M.t web.
      exposed constructor must be exposed. *)
 Inductive aexposed (A : An.analysis_result) : labels :=
 | AExp_top_intro :
-  aexposed A An.l_top_intro
+  aexposed A l_top_intro
 
 | AExp_top_elim :
-  aexposed A An.l_top_elim
+  aexposed A l_top_elim
 
 | AExp_esc :
   forall av,
@@ -86,7 +86,7 @@ Definition web_map_exposed (W : web_map) (A : An.analysis_result) : Prop :=
 Definition aexposed_avals A avs := forall av, (av \in avs) -> (An.label_of av \in aexposed A).
 
 (* Web Map Context *)
-Definition web_map_context := An.color -> web_map.
+Definition web_map_context := color -> web_map.
 
 (* Tagged Value *)
 Inductive ctag A : Type :=
@@ -672,7 +672,7 @@ Import S.
 
 (* *Static* Web Map Invariants *)
 Definition valid_web_map_context (ω : web_map_context) (θ : An.analysis_context) : Prop :=
-  forall (c : An.color), web_map_internal (ω c) (θ c) /\ web_map_exposed (ω c) (θ c).
+  forall (c : color), web_map_internal (ω c) (θ c) /\ web_map_exposed (ω c) (θ c).
 
 (* If the label `l` is exposed in `W`, its web is `wk`. *)
 Definition exposed_as (W : web_map) (l : label) (wk : web) : Prop :=
@@ -686,9 +686,9 @@ Definition exposed_as (W : web_map) (l : label) (wk : web) : Prop :=
    introduction is foreign, also by its own unit `c'`. *)
 Lemma web_map_edge_eq {θ ω c c' l l' w w' I} (wk : web) :
   valid_web_map_context ω θ ->
-  An.approx_int c (An.ai_int (θ c)) I ->
+  approx_int c (An.ai_int (θ c)) I ->
   (((c', l'), (c, l)) \in I) ->
-  (c' <> c -> (l', An.l_top_elim) \in An.ai_int (θ c')) ->
+  (c' <> c -> (l', l_top_elim) \in An.ai_int (θ c')) ->
   (ω c') ! l' = Some w' ->
   (ω c) ! l = Some w ->
   (w' \in Exposed -> w' = wk) ->
@@ -733,7 +733,7 @@ Section LRBase.
     | _, _ => False
     end.
 
-  Definition E' (P : nat -> An.clval -> clval -> Prop) (A : An.analysis_result) (c : An.color) (bdr : bool) (Rs : An.avals) (W : web_map) (ex : bool) (i : nat) (ρ1 : An.cenv) (ρ2 : cenv) (e : exp) : Prop :=
+  Definition E' (P : nat -> An.clval -> clval -> Prop) (A : An.analysis_result) (c : color) (bdr : bool) (Rs : An.avals) (W : web_map) (ex : bool) (i : nat) (ρ1 : An.cenv) (ρ2 : cenv) (e : exp) : Prop :=
     forall j1 r1 I1,
       j1 <= i ->
       An.cbstep_fuel A c bdr ρ1 e j1 Rs r1 I1 ->
@@ -1495,7 +1495,7 @@ Lemma An_cbstep_fuel_inv {A c bdr ρ e j Rs r I} :
         j = S j' /\
           An.cbstep A c bdr ρ e j' Rs r I /\
           An.approx_res Rs r /\
-          An.approx_int c (An.ai_int A) I /\
+          approx_int c (An.ai_int A) I /\
           An.cresult c A Rs r /\
           (if bdr then An.cboundary_res r else True)).
 Proof.
@@ -1598,7 +1598,7 @@ Lemma An_cbstep_proj_inv {A c bdr ρ x l n y k j Rs r I} :
   exists A' c' l' t vs v I',
     M.get y ρ = Some (An.CTag A' c' l' (An.CVconstr t vs)) /\
       nth_error vs n = Some v /\
-      (c' <> c -> (An.AVconstr l' t \in An.ai_esc A') /\ ((l', An.l_top_elim) \in An.ai_int A')) /\
+      (c' <> c -> (An.AVconstr l' t \in An.ai_esc A') /\ ((l', l_top_elim) \in An.ai_int A')) /\
       An.cescaped c v /\
       An.cbinding c A x v /\
       An.cbstep_fuel A c bdr (M.set x v ρ) k j Rs r I' /\
@@ -1619,7 +1619,7 @@ Lemma An_cbstep_case_inv {A c bdr ρ x l cl j Rs r I} :
   exists A' c' l' t vs e I',
     M.get x ρ = Some (An.CTag A' c' l' (An.CVconstr t vs)) /\
       find_tag cl t e /\
-      (c' <> c -> (An.AVconstr l' t \in An.ai_esc A') /\ ((l', An.l_top_elim) \in An.ai_int A')) /\
+      (c' <> c -> (An.AVconstr l' t \in An.ai_esc A') /\ ((l', l_top_elim) \in An.ai_int A')) /\
       An.cbstep_fuel A c bdr ρ e j Rs r I' /\
       I = (((c', l'), (c, l)) |: I').
 Proof.
@@ -1637,8 +1637,8 @@ Qed.
    exposed, both ends have the constructor web. *)
 Lemma web_map_elim_eq {θ ω c c' l l' w w' I} :
   valid_web_map_context ω θ ->
-  An.approx_int c (An.ai_int (θ c)) (((c', l'), (c, l)) |: I) ->
-  (c' <> c -> (l', An.l_top_elim) \in An.ai_int (θ c')) ->
+  approx_int c (An.ai_int (θ c)) (((c', l'), (c, l)) |: I) ->
+  (c' <> c -> (l', l_top_elim) \in An.ai_int (θ c')) ->
   (ω c') ! l' = Some w' ->
   (ω c) ! l = Some w ->
   (w' \in Exposed -> w' = w_con_ext) ->
@@ -1832,7 +1832,7 @@ Section Compat.
     (FromList xs \subset Γ) ->
     (ω c) ! l = Some w ->
     (w \in Exposed -> w = w_fun_ext (length xs)) ->
-    An.approx_int c (An.ai_int (θ c)) Iall ->
+    approx_int c (An.ai_int (θ c)) Iall ->
     (((c', l'), (c, l)) \in Iall) ->
     M.get f ρ1 = Some (An.CTag A' c' l' (An.CVfun f' ρ1' xs' e)) ->
     get_list xs ρ1 = Some vs1 ->
