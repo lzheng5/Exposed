@@ -7,11 +7,12 @@ Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util.
-From SemAnnotate Require Import LabeledANF SimpleWebAssign.
+From SemAnnotate Require Import LabeledANF WebAssignANF SimpleWebAssign.
 From LambdaWeb Require Import ANF.
 
 Module AS := LabeledANF.
 Module Aw := SimpleWebAssign.
+Module Wa := WebAssignANF.
 Module AT := LambdaWeb.ANF.
 
 (* Checking Semantics -> Web Semantics *)
@@ -805,7 +806,7 @@ Proof.
   unfold E, E_top, E', E_top'.
   intros.
   edestruct H as [j2 [r2 [Hcbstep HR]]]; eauto.
-  eapply Aw.cbstep_top_fuel_cbstep_fuel; eauto.
+  eapply Wa.cbstep_top_fuel_cbstep_fuel; eauto.
   eexists; eexists; split; eauto.
   eapply R_R_top; eauto.
   eapply AT.bstep_fuel_exposed_inv; eauto.
@@ -1176,37 +1177,37 @@ Proof.
 Qed.
 
 Definition trans_correct_top etop etop' :=
-  AT.occurs_free etop' \subset Aw.occurs_free_top etop /\
+  AT.occurs_free etop' \subset Wa.occurs_free_top etop /\
   forall i ρ1 ρ2,
-    G_top i (Aw.occurs_free_top etop) ρ1 ρ2 ->
+    G_top i (Wa.occurs_free_top etop) ρ1 ρ2 ->
     E_top i ρ1 etop ρ2 etop'.
 
 Lemma trans_correct_top_subset e1 e2 :
   trans_correct_top e1 e2 ->
-  AT.occurs_free e2 \subset Aw.occurs_free_top e1.
+  AT.occurs_free e2 \subset Wa.occurs_free_top e1.
 Proof. unfold trans_correct_top. fcrush. Qed.
 
 Lemma trans_correct_trans_correct_top W e1 e2 :
   AT.occurs_free e2 \subset AS.occurs_free e1 ->
   trans_correct W (AS.occurs_free e1) e1 e2 ->
-  trans_correct_top (Aw.CEunit W e1) e2.
+  trans_correct_top (Wa.CEunit W e1) e2.
 Proof.
   unfold trans_correct, trans_correct_top.
   intros.
   split.
   - eapply Included_trans; eauto.
-    eapply Aw.occurs_free_top_cexp; eauto.
+    eapply Wa.occurs_free_top_cexp; eauto.
   - intros.
     eapply E_E_top; eauto.
     eapply H0; eauto.
     eapply G_top_G; eauto.
     eapply G_top_subset; eauto.
-    eapply Aw.occurs_free_top_cexp; eauto.
+    eapply Wa.occurs_free_top_cexp; eauto.
 Qed.
 
 Theorem top W etop etop':
   trans W (AS.occurs_free etop) etop etop' ->
-  trans_correct_top (Aw.CEunit W etop) etop'.
+  trans_correct_top (Wa.CEunit W etop) etop'.
 Proof.
   intros H; intros.
   eauto using fundamental_property, trans_correct_trans_correct_top, trans_exp_inv.
@@ -1216,7 +1217,7 @@ Qed.
 Theorem adequacy e1 e2 :
   trans_correct_top e1 e2 ->
   forall ρ1 ρ2,
-    (forall k, G_top k (Aw.occurs_free_top e1) ρ1 ρ2) ->
+    (forall k, G_top k (Wa.occurs_free_top e1) ρ1 ρ2) ->
     forall j1 r1,
       cbstep_top_fuel ρ1 e1 j1 r1 ->
       exists j2 r2,
@@ -1246,28 +1247,28 @@ Qed.
 Section BehaviorRefinement.
 
   (* Behavioral Refinement *)
-  Inductive val_ref : Aw.clval -> AT.wval -> Prop :=
+  Inductive val_ref : Wa.clval -> AT.wval -> Prop :=
   | Ref_TAG :
     forall l W w v1 v2,
       W ! l = Some w ->
       (w \in Exposed) ->
       val_ref' v1 v2 ->
-      val_ref (Aw.CTag W l v1) (AT.Tag w v2)
+      val_ref (Wa.CTag W l v1) (AT.Tag w v2)
 
-  with val_ref' : Aw.cval -> AT.val -> Prop :=
+  with val_ref' : Wa.cval -> AT.val -> Prop :=
   | Ref_Vfun :
     forall f1 ρ1 xs1 e1 f2 ρ2 xs2 e2,
-      val_ref' (Aw.CVfun f1 ρ1 xs1 e1) (AT.Vfun f2 ρ2 xs2 e2)
+      val_ref' (Wa.CVfun f1 ρ1 xs1 e1) (AT.Vfun f2 ρ2 xs2 e2)
 
   | Ref_Vconstr_nil :
     forall c,
-      val_ref' (Aw.CVconstr c []) (AT.Vconstr c [])
+      val_ref' (Wa.CVconstr c []) (AT.Vconstr c [])
 
   | Ref_Vconstr_cons :
     forall c v1 v2 vs1 vs2,
       val_ref v1 v2 ->
-      val_ref' (Aw.CVconstr c vs1) (AT.Vconstr c vs2) ->
-      val_ref' (Aw.CVconstr c (v1 :: vs1)) (AT.Vconstr c (v2 :: vs2)).
+      val_ref' (Wa.CVconstr c vs1) (AT.Vconstr c vs2) ->
+      val_ref' (Wa.CVconstr c (v1 :: vs1)) (AT.Vconstr c (v2 :: vs2)).
 
   Hint Constructors val_ref : core.
   Hint Constructors val_ref' : core.
@@ -1279,7 +1280,7 @@ Section BehaviorRefinement.
     W ! l = Some w ->
     w \in Exposed ->
     Forall2 val_ref vs1 vs2 ->
-    val_ref (Aw.CTag W l (Aw.CVconstr c vs1)) (AT.Tag w (AT.Vconstr c vs2)).
+    val_ref (Wa.CTag W l (Wa.CVconstr c vs1)) (AT.Tag w (AT.Vconstr c vs2)).
   Proof.
     intros Hl Hw Hvs.
     apply Ref_TAG; [exact Hl | exact Hw |].
@@ -1297,7 +1298,7 @@ Section BehaviorRefinement.
   Qed.
 
   Lemma V_top_val_ref_aux {v1 v2} :
-    Aw.wf_cval v1 ->
+    Wa.wf_cval v1 ->
     (forall i, V_top i v1 v2) ->
     val_ref v1 v2.
   Proof.
@@ -1308,10 +1309,10 @@ Section BehaviorRefinement.
                      | c
                      | c v vs Hv IHv Hvs IHvs
                      | ρ Hρ IHρ]
-      using Aw.wf_cval_mut
+      using Wa.wf_cval_mut
       with (P0 := fun cv _ =>
                     forall c vs1,
-                      cv = Aw.CVconstr c vs1 ->
+                      cv = Wa.CVconstr c vs1 ->
                       forall vs2,
                         (forall i, Forall2 (V_top i) vs1 vs2) ->
                         Forall2 val_ref vs1 vs2)
@@ -1385,13 +1386,13 @@ End BehaviorRefinement.
 Lemma preserves_linking f w x e1 e2 e1' e2' :
   (w \in Exposed) ->
   f <> x ->
-  ~ (f \in Aw.occurs_free_top e1) ->
-  ~ (f \in Aw.occurs_free_top e2) ->
+  ~ (f \in Wa.occurs_free_top e1) ->
+  ~ (f \in Wa.occurs_free_top e2) ->
   trans_correct_top e1 e1' ->
   trans_correct_top e2 e2' ->
-  trans_correct_top (Aw.clink x e1 e2) (AT.link f w x e1' e2').
+  trans_correct_top (Wa.clink x e1 e2) (AT.link f w x e1' e2').
 Proof.
-  unfold Aw.clink, AT.link.
+  unfold Wa.clink, AT.link.
   intros Hw Hfx Hf1 Hf2 Htr1 Htr2.
   unfold trans_correct_top in *.
   destruct Htr1 as [HFV1 HE1].
@@ -1418,7 +1419,7 @@ Proof.
   { subst clos. constructor; auto. }
   assert (Hwfρ2' : wf_env (M.set f clos ρ2)) by (apply wf_env_set; auto).
 
-  assert (HG1 : G_top i (Aw.occurs_free_top e1) ρ1
+  assert (HG1 : G_top i (Wa.occurs_free_top e1) ρ1
                         (M.set f clos ρ2)).
   { unfold G_top; repeat (split; auto).
     - intros y Hy.
@@ -1433,11 +1434,11 @@ Proof.
 
   assert (Hwfv : wf_cval (CTag W l v)).
   { assert (Hwfres : wf_cres (CRes (CTag W l v)))
-      by (eapply Aw.cbstep_top_fuel_wf_cres; eauto).
+      by (eapply Wa.cbstep_top_fuel_wf_cres; eauto).
     inv Hwfres; auto. }
 
   (* G_top for stepping e2 *)
-  assert (HG2 : G_top (i - S i1) (Aw.occurs_free_top e2) (M.set x (CTag W l v) ρ1)
+  assert (HG2 : G_top (i - S i1) (Wa.occurs_free_top e2) (M.set x (CTag W l v) ρ1)
                      (M.set x v' (M.set f clos ρ2))).
   { unfold G_top.
     split.

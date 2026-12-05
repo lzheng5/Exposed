@@ -297,8 +297,8 @@ Section Linking.
     eapply (Aw.preserves_linking x e4 e5 e4' e5') in Hw1'; eauto.
     eexists; split; eauto.
 
-    assert (Hf4 : ~ Ensembles.In var (R.Aw.occurs_free_top e5) f) by (inv Ha1; fcrush).
-    assert (Hf4' : ~ Ensembles.In var (R.Aw.occurs_free_top e5') f) by (inv Ha2; fcrush).
+    assert (Hf4 : ~ Ensembles.In var (R.Wa.occurs_free_top e5) f) by (inv Ha1; fcrush).
+    assert (Hf4' : ~ Ensembles.In var (R.Wa.occurs_free_top e5') f) by (inv Ha2; fcrush).
     eapply R.preserves_linking; eauto.
   Qed.
 
