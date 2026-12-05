@@ -254,6 +254,32 @@ Inductive acheck (A : analysis_result) : acalls -> abenv -> exp -> avals -> Prop
 
     acheck A δ β (Eapp f l xs) R
 
+(* A call whose result is bound at [x]: checked as `Acheck_app`, except that
+   the result flows into [x], bound in the caller's context [δ], rather than
+   into [R]. *)
+| Acheck_letapp :
+  forall {δ β x f l xs k R},
+    aelim_fun_int A β f l ->
+    (forall l' f' β' xs' e',
+        (AVfun l' f' β' xs' e' \in aeval A β f) ->
+        length xs = length xs' ->
+          (tpush l δ \in ai_ctx A l') /\
+          (AVfun l' f' β' xs' e' \in ai_env A (f', tpush l δ)) /\
+          Forall2 (fun y y' => aeval A β y \subset ai_env A (y', tpush l δ)) xs xs' /\
+          (ai_ret A (l', tpush l δ) \subset ai_env A (x, δ))) ->
+    ((AVtop \in aeval A β f) ->
+       Forall (fun y => aeval A β y \subset ai_esc A) xs /\
+       (AVtop \in ai_env A (x, δ)) /\
+       (forall l' f' β' xs' e',
+           (AVfun l' f' β' xs' e' \in ai_esc A) ->
+             length xs = length xs' ->
+             (tpush l δ \in ai_ctx A l') /\
+             (AVfun l' f' β' xs' e' \in ai_env A (f', tpush l δ)) /\
+             Forall2 (fun y y' => aeval A β y \subset ai_env A (y', tpush l δ)) xs xs' /\
+             (ai_ret A (l', tpush l δ) \subset ai_env A (x, δ)))) ->
+    acheck A δ (M.set x δ β) k R ->
+    acheck A δ β (Eletapp x f l xs k) R
+
 | Acheck_constr :
   forall {δ β x l t ys k R},
     (* the constructor introduced here flows into [x], bound in context [δ] *)
@@ -289,6 +315,32 @@ Inductive acheck (A : analysis_result) : acalls -> abenv -> exp -> avals -> Prop
     acheck A δ β (Ecase x l ((t, e) :: cl)) R.
 
 Hint Constructors acheck : core.
+
+Lemma acheck_letapp_inv {A δ β x f l xs k R} :
+  acheck A δ β (Eletapp x f l xs k) R ->
+  aelim_fun_int A β f l /\
+    (forall l' f' β' xs' e',
+        (AVfun l' f' β' xs' e' \in aeval A β f) ->
+        length xs = length xs' ->
+          (tpush l δ \in ai_ctx A l') /\
+          (AVfun l' f' β' xs' e' \in ai_env A (f', tpush l δ)) /\
+          Forall2 (fun y y' => aeval A β y \subset ai_env A (y', tpush l δ)) xs xs' /\
+          (ai_ret A (l', tpush l δ) \subset ai_env A (x, δ))) /\
+    ((AVtop \in aeval A β f) ->
+       Forall (fun y => aeval A β y \subset ai_esc A) xs /\
+       (AVtop \in ai_env A (x, δ)) /\
+       (forall l' f' β' xs' e',
+           (AVfun l' f' β' xs' e' \in ai_esc A) ->
+             length xs = length xs' ->
+             (tpush l δ \in ai_ctx A l') /\
+             (AVfun l' f' β' xs' e' \in ai_env A (f', tpush l δ)) /\
+             Forall2 (fun y y' => aeval A β y \subset ai_env A (y', tpush l δ)) xs xs' /\
+             (ai_ret A (l', tpush l δ) \subset ai_env A (x, δ)))) /\
+    acheck A δ (M.set x δ β) k R.
+Proof.
+  intros H; inv H.
+  split; [assumption | split; [assumption | split; assumption]].
+Qed.
 
 Lemma acheck_constr_inv {A δ β x l t ys k R} :
   acheck A δ β (Econstr x l t ys k) R ->
@@ -1237,6 +1289,86 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 
     cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c, l'), (c, l)) |: I)
 
+(* Foreign call binding its result: the call is validated as in
+   `Cbstep_app_External`; its result is bound at `x`, in the caller's current
+   abstract context, as `Cbstep_proj` binds a field, and the continuation runs
+   under the caller's unit. *)
+| Cbstep_letapp_External_Res :
+  forall {A' x f f' c' l l' xs k ρ' β' xs' e vs ρ'' i i' v Rs r I1 I2},
+    M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ->
+    c <> c' ->
+    (AVfun l' f' β' xs' e \in ai_esc A') ->
+    ((l', l_top_elim) \in ai_int A') ->
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c') vs ->
+    set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    approx_env (occurs_free e) (ai_env A')
+      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
+         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
+      ρ'' ->
+    cbstep_fuel A' c' true (push (c, l) δ)
+      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
+         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
+      ρ'' e i (ai_ret A' (l', tpush l_top_elim (acalls_of c' δ))) (CRes v) I1 ->
+
+    (* the result is bound at `x` *)
+    cescaped c v ->
+    cbinding c A x (acalls_of c δ) v ->
+    cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x v ρ) k i' Rs r I2 ->
+
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) (i + i') Rs r ((((c', l'), (c, l)) |: I1) :|: I2)
+
+| Cbstep_letapp_External_OOT :
+  forall {A' x f f' c' l l' xs k ρ' β' xs' e vs ρ'' i Rs I},
+    M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ->
+    c <> c' ->
+    (AVfun l' f' β' xs' e \in ai_esc A') ->
+    ((l', l_top_elim) \in ai_int A') ->
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c') vs ->
+    set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    approx_env (occurs_free e) (ai_env A')
+      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
+         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
+      ρ'' ->
+    cbstep_fuel A' c' true (push (c, l) δ)
+      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
+         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
+      ρ'' e i (ai_ret A' (l', tpush l_top_elim (acalls_of c' δ))) COOT I ->
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) i Rs COOT (((c', l'), (c, l)) |: I)
+
+(* Internal call binding its result: as `Cbstep_app_Internal`, followed by
+   the continuation. *)
+| Cbstep_letapp_Internal_Res :
+  forall {x f f' l l' xs k ρ' β' xs' e vs ρ'' i i' v Rs r I1 I2},
+    M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+    get_list xs ρ = Some vs ->
+    Forall2 (fun x' v => cbinding c A x' (tpush l (acalls_of c δ)) v) xs' vs ->
+    set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    cbstep_fuel A c false (push (c, l) δ)
+      (abenv_set_list xs' (tpush l (acalls_of c δ))
+         (abenv_set f' (tpush l (acalls_of c δ)) β'))
+      ρ'' e i (ai_ret A (l', tpush l (acalls_of c δ))) (CRes v) I1 ->
+
+    (* the result is bound at `x` *)
+    cescaped c v ->
+    cbinding c A x (acalls_of c δ) v ->
+    cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x v ρ) k i' Rs r I2 ->
+
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) (i + i') Rs r ((((c, l'), (c, l)) |: I1) :|: I2)
+
+| Cbstep_letapp_Internal_OOT :
+  forall {x f f' l l' xs k ρ' β' xs' e vs ρ'' i Rs I},
+    M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+    get_list xs ρ = Some vs ->
+    Forall2 (fun x' v => cbinding c A x' (tpush l (acalls_of c δ)) v) xs' vs ->
+    set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    cbstep_fuel A c false (push (c, l) δ)
+      (abenv_set_list xs' (tpush l (acalls_of c δ))
+         (abenv_set f' (tpush l (acalls_of c δ)) β'))
+      ρ'' e i (ai_ret A (l', tpush l (acalls_of c δ))) COOT I ->
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) i Rs COOT (((c, l'), (c, l)) |: I)
+
 (* Constructor: dynamic counterpart of `Acheck_constr`.  As for `Cbstep_fun`,
    `x` is bound in the current abstract context `acalls_of c δ`. *)
 | Cbstep_constr :
@@ -1333,7 +1465,6 @@ Proof.
     fcrush.
     edestruct IHcbstep as [Heqv [Heqi HeqI]]; eauto; subst;
       hauto lq: on use: Extensionality_Ensembles unfold: Same_set, Included, interactions.
-    (*
   - inv H11; invc.
     + edestruct (IHcbstep I0 v i0 (CRes v1)) as [Heqv [Heqi HeqI]]; eauto; subst.
       edestruct (IHcbstep0 I3 v0 i'1 (CRes v') v') as [Heqv0 [Heqi0 HeqI0]]; eauto; subst.
@@ -1351,7 +1482,6 @@ Proof.
       hauto use: Extensionality_Ensembles unfold: Same_set, Included, interactions.
   - (* Cbstep_letapp_Internal_OOT *)
     congruence.
-*)
   - (* Cbstep_constr *)
     match goal with [Hc : cbstep _ _ _ _ _ _ (Econstr _ _ _ _ _) _ _ _ _ |- _] => inv Hc end.
     match goal with
@@ -1706,7 +1836,6 @@ Proof.
         [ apply wf_cenv_set; [exact Henv' | exact Hvf]
         | exact (wf_cenv_get_list Henv _ _ Hgetl) ]
     end.
-    (*
   - (* Cbstep_letapp_External_Res: the callee runs under its own tag `A' = Θ c'`,
        then the continuation binds its (well-formed) result *)
     match goal with
@@ -1736,7 +1865,6 @@ Proof.
     end.
   - (* Cbstep_letapp_Internal_OOT *)
     constructor.
-*)
   - (* Cbstep_constr: the new constructor is tagged with `A = Θ c` *)
     apply IHHstep; [exact HΘ |].
     apply wf_cenv_set; [exact Henv |].
@@ -1845,7 +1973,6 @@ Proof.
     + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
     + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
     + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
-      (*
   - (* Cbstep_letapp_External_Res: as `Cbstep_app_External`, then the
        continuation runs with the (well-formed) result bound *)
     match goal with
@@ -1916,7 +2043,6 @@ Proof.
     + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
     + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
     + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
-*)
   - (* Cbstep_constr *)
     refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
       [exact HΘ |].
@@ -3206,6 +3332,92 @@ Section Compat.
             | assumption ].
   Qed.
 
+  (* A call binding its result at `x` runs the call exactly as `Eapp` does,
+     with the result flowing into `ai_env (θ c) (x, acalls_of c δ)` instead of
+     the return set.  So the call itself is handled by `app_compat` (at
+     `bdr = false`: the result is bound, not returned), and the derivation it
+     produces for `Eapp` is taken apart to build the one for `Eletapp`. *)
+  Lemma letapp_compat A c Γ x f l xs k :
+    escapes_ok A ->
+    (f \in Γ) ->
+    (FromList xs \subset Γ) ->
+    well_annotated A c (x |: Γ) k ->
+    well_annotated A c Γ (Eletapp x f l xs k).
+  Proof.
+    unfold well_annotated.
+    intros HescA Hf Hxs [_ Hk].
+    split; [exact HescA |].
+    intros θ bdr δ β Rs Heqθ Hescθ Hack Hbdr i ρ1 ρ2 HG.
+    subst A.
+    destruct (acheck_letapp_inv Hack) as [Haelim [Hknown [Hunknown Hack_k]]].
+
+    (* the call, checked as an `Eapp` whose result flows into `x` *)
+    assert (Hack_app : acheck (θ c) (acalls_of c δ) β (Eapp f l xs)
+                         (ai_env (θ c) (x, acalls_of c δ)))
+      by (constructor; assumption).
+    destruct (app_compat (θ c) Γ xs f l c HescA Hf Hxs) as [_ Happ].
+    pose proof (Happ θ false δ β (ai_env (θ c) (x, acalls_of c δ)) eq_refl Hescθ Hack_app I i ρ1 ρ2 HG)
+      as HEapp.
+    clear Happ.
+
+    unfold E, E' in *.
+    intros j1 r1 Hj1 Hstep.
+    destruct r1 as [| v1].
+    - exists 0, COOT, (Empty_set _); split; [apply CbstepF_OOT | exact I].
+    - destruct (bstep_fuel_inv Hstep) as [[_ Heq] | [n1 [-> Hb]]]; [discriminate Heq |].
+      destruct (bstep_letapp_inv Hb)
+        as [w' [f' [ρ1' [xs' [e [vs1 [ρ3 [Hget1 [Hgl1 [Hset1 Hrun]]]]]]]]]].
+      destruct Hrun as [[n2 [n3 [v [-> [Hrun1 Hrun_k]]]]] | [Heq _]]; [| discriminate Heq].
+
+      (* the call, run as an `Eapp` *)
+      assert (Hcall_src : bstep_fuel ρ1 (Eapp f l xs) (S n2) (Res v))
+        by (apply BStepF_Step; eapply BStep_app; eauto).
+      destruct (HEapp (S n2) (Res v) ltac:(lia) Hcall_src) as [j2 [r2 [I2 [Hcall_fuel HR2]]]].
+      destruct r2 as [| v2]; [exact (False_ind _ HR2) |].
+      assert (HVv : V θ (i - S n2) v v2) by exact HR2.
+      pose proof (cbstep_fuel_approx_res _ _ _ _ _ _ _ _ _ _ _ Hcall_fuel) as Happ_v.
+      pose proof (cbstep_fuel_cresult _ _ _ _ _ _ _ _ _ _ _ Hcall_fuel) as Hok_v.
+      pose proof (cbstep_fuel_approx_int _ _ _ _ _ _ _ _ _ _ _ Hcall_fuel) as Hint_call.
+
+      (* its result is bound at `x`, in the current abstract context *)
+      destruct Hok_v as [Hesc_v Hfl_v].
+      pose proof (cflows_cbinding Hfl_v) as Hbind_x.
+      assert (Happ_x : approx_vals (ai_env (θ c) (x, acalls_of c δ)) v2)
+        by (inv Happ_v; eexists; split; eauto).
+      assert (HG' : G θ c (i - S n2) (x |: Γ) (M.set x v ρ1)
+                      (abenv_set x (acalls_of c δ) β) (M.set x v2 ρ2)).
+      { eapply G_set;
+          [ eapply G_mono; [exact HG | lia]
+          | exact HVv | exact Happ_x | exact Hesc_v | exact Hbind_x ]. }
+
+      (* the continuation *)
+      destruct (Hk θ bdr δ (M.set x (acalls_of c δ) β) Rs eq_refl Hescθ Hack_k Hbdr
+                   (i - S n2) _ _ HG' n3 (Res v1) ltac:(lia) Hrun_k)
+        as [j3 [r3 [I3 [Hrun3 HR]]]].
+      assert (Hrun3' : cbstep_fuel (θ c) c bdr δ (abenv_set x (acalls_of c δ) β)
+                         (M.set x v2 ρ2) k j3 Rs r3 I3)
+        by exact Hrun3.
+
+      (* take the `Eapp` derivation apart *)
+      inv Hcall_fuel.
+      match goal with
+      | [Hc : cbstep _ _ _ _ _ _ (Eapp _ _ _) _ _ _ _ |- _] => rename Hc into Hcall
+      end.
+      match type of Hcall with
+      | cbstep _ _ _ _ _ _ _ ?jj _ _ _ => exists (S (jj + j3)), r3, (I2 :|: I3)
+      end.
+      split.
+      + apply CbstepF_Step.
+        * inv Hcall;
+            [ eapply Cbstep_letapp_External_Res
+            | eapply Cbstep_letapp_Internal_Res ]; eauto.
+        * eapply cbstep_fuel_approx_res; eauto.
+        * apply approx_int_union; [exact Hint_call | eapply cbstep_fuel_approx_int; eauto].
+        * eapply cbstep_fuel_cresult; eauto.
+        * destruct bdr; [eapply cbstep_fuel_cboundary_res; eauto | exact I].
+      + eapply R_mono; [exact HR | lia].
+  Qed.
+
   (* Eliminating a related constructor, held by the unit `c` in `y` (bound in
      scope `β`), at the site `l` is predicted by the analysis of `c`:
      - an internal constructor is approximated at `y` by its own allocation
@@ -3463,15 +3675,14 @@ Section Compat.
       eapply well_scoped_inv; eauto.
     - eapply app_compat; eauto.
     (* AI work *)
-    - admit. (* eapply letapp_compat; eauto. *)
+    - eapply letapp_compat; eauto.
     - eapply constr_compat; eauto.
     - eapply proj_compat; eauto.
     - eapply case_nil_compat; eauto.
     - eapply case_cons_compat; eauto.
-  Admitted.
+  Qed.
 
 End Compat.
-
 
 (* Top Level *)
 (* The top-level consists of two phases: coloring and running. *)
@@ -4004,7 +4215,6 @@ Proof.
         exact (cbstep_top_wf_cres Θ _ _ _ _ _ Hs HΘ Hρ)
     end.
 Qed.
-
 
 (* Top-level Closure Property *)
 (* Each unit of the linked program respects *every* unit's internal set: the
