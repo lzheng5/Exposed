@@ -1476,6 +1476,203 @@ Proof.
     end.
 Qed.
 
+(* Inversion Lemmas for the Checking Semantics *)
+(* Note this is for an agent *)
+Section CbstepInversion.
+
+  Lemma cbstep_fuel_inv {A c bdr δ β ρ e j Rs r I} :
+    cbstep_fuel A c bdr δ β ρ e j Rs r I ->
+    (j = 0 /\ r = COOT /\ I = Empty_set _) \/
+      (exists j',
+          j = S j' /\
+            cbstep A c bdr δ β ρ e j' Rs r I /\
+            approx_res Rs r /\
+            approx_int c (ai_int A) I /\
+            cresult c A Rs r /\
+            (if bdr then cboundary_res r else True)).
+  Proof.
+    intros H; inv H.
+    - left; split; [reflexivity | split; reflexivity].
+    - right; eexists; split; [reflexivity |].
+      split; [assumption | split; [assumption | split; [assumption | split; assumption]]].
+  Qed.
+
+  (* A call binding a returned value.  Both kinds of call enter the body at
+     `acalls_of c' (push (c, l) δ)`, the callee's abstraction of the extended
+     call string (`acalls_of_internal`, `acalls_of_external`):
+     - internal: the callee wears the caller's color, its parameters are bound
+       as the caller sees them, and its body runs off the boundary;
+     - foreign: the callee has escaped and is eliminated by the context, the
+       arguments have escaped, and its body runs at the boundary.
+     The result is bound at `x` in the caller's current context. *)
+  Lemma cbstep_letapp_Res_inv {A c bdr δ β ρ x f l xs k j Rs v I} :
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) j Rs (CRes v) I ->
+    exists A' c' l' f' β' ρ' xs' e vs ρ'' j1 j2 v' I1 I2 bdr',
+      M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) /\
+        get_list xs ρ = Some vs /\
+        set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' /\
+        j = j1 + j2 /\
+        I = ((((c', l'), (c, l)) |: I1) :|: I2) /\
+        cbstep_fuel A' c' bdr' (push (c, l) δ)
+          (abenv_set_list xs' (acalls_of c' (push (c, l) δ))
+             (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
+          ρ'' e j1 (ai_ret A' (l', acalls_of c' (push (c, l) δ))) (CRes v') I1 /\
+        ((c' = c /\
+            Forall2 (fun x' v => cbinding c A x' (acalls_of c' (push (c, l) δ)) v) xs' vs /\
+            bdr' = false) \/
+           (c <> c' /\
+              (AVfun l' f' β' xs' e \in ai_esc A') /\
+              ((l', l_top_elim) \in ai_int A') /\
+              Forall (cescaped c') vs /\
+              approx_env (occurs_free e) (ai_env A')
+                (abenv_set_list xs' (acalls_of c' (push (c, l) δ))
+                   (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
+                ρ'' /\
+              bdr' = true)) /\
+        cescaped c v' /\
+        cbinding c A x (acalls_of c δ) v' /\
+        cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x v' ρ) k j2 Rs (CRes v) I2.
+  Proof.
+    intros H; inv H.
+    - (* Cbstep_letapp_External_Res *)
+      match goal with
+      | [Hn : c <> ?c1 |- _] => rewrite <- (acalls_of_external c1 c l δ Hn) in *
+      end.
+      do 16 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      split.
+      { right.
+        split; [eassumption |].
+        split; [eassumption |].
+        split; [eassumption |].
+        split; [eassumption |].
+        split; [eassumption | reflexivity]. }
+      split; [eassumption | split; eassumption].
+    - (* Cbstep_letapp_Internal_Res *)
+      rewrite <- (acalls_of_internal c l δ) in *.
+      do 16 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      split; [left; split; [reflexivity | split; [eassumption | reflexivity]] |].
+      split; [eassumption | split; eassumption].
+  Qed.
+
+  (* A tail call returning a value: internal or foreign, as for
+     `cbstep_letapp_Res_inv`, and the body returns the result itself. *)
+  Lemma cbstep_app_Res_inv {A c bdr δ β ρ f l xs j Rs v I} :
+    cbstep A c bdr δ β ρ (Eapp f l xs) j Rs (CRes v) I ->
+    exists A' c' l' f' β' ρ' xs' e vs ρ'' I1 bdr',
+      M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) /\
+        get_list xs ρ = Some vs /\
+        set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' /\
+        I = (((c', l'), (c, l)) |: I1) /\
+        cbstep_fuel A' c' bdr' (push (c, l) δ)
+          (abenv_set_list xs' (acalls_of c' (push (c, l) δ))
+             (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
+          ρ'' e j (ai_ret A' (l', acalls_of c' (push (c, l) δ))) (CRes v) I1 /\
+        ((c' = c /\
+            Forall2 (fun x' v => cbinding c A x' (acalls_of c' (push (c, l) δ)) v) xs' vs /\
+            bdr' = false) \/
+           (c <> c' /\
+              (AVfun l' f' β' xs' e \in ai_esc A') /\
+              ((l', l_top_elim) \in ai_int A') /\
+              Forall (cescaped c') vs /\
+              approx_env (occurs_free e) (ai_env A')
+                (abenv_set_list xs' (acalls_of c' (push (c, l) δ))
+                   (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
+                ρ'' /\
+              bdr' = true)).
+  Proof.
+    intros H; inv H.
+    - (* Cbstep_app_External *)
+      match goal with
+      | [Hn : c <> ?c1 |- _] => rewrite <- (acalls_of_external c1 c l δ Hn) in *
+      end.
+      do 12 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      right.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption | reflexivity].
+    - (* Cbstep_app_Internal *)
+      rewrite <- (acalls_of_internal c l δ) in *.
+      do 12 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      left; split; [reflexivity | split; [eassumption | reflexivity]].
+  Qed.
+
+  Lemma cbstep_constr_inv {A c bdr δ β ρ x l t ys k j Rs r I} :
+    cbstep A c bdr δ β ρ (Econstr x l t ys k) j Rs r I ->
+    exists vs,
+      get_list ys ρ = Some vs /\
+        Forall (cflows c A (ai_fld A l)) vs /\
+        cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β)
+          (M.set x (CTag A c l (CVconstr t vs)) ρ) k j Rs r I /\
+        (AVconstr l t \in ai_env A (x, acalls_of c δ)).
+  Proof.
+    intros H; inv H.
+    eexists; split; [eassumption | split; [eassumption | split; eassumption]].
+  Qed.
+
+  Lemma cbstep_proj_inv {A c bdr δ β ρ x l n y k j Rs r I} :
+    cbstep A c bdr δ β ρ (Eproj x l n y k) j Rs r I ->
+    exists A' c' l' t vs v I',
+      M.get y ρ = Some (CTag A' c' l' (CVconstr t vs)) /\
+        nth_error vs n = Some v /\
+        (c' <> c -> (AVconstr l' t \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) /\
+        cescaped c v /\
+        cbinding c A x (acalls_of c δ) v /\
+        cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x v ρ) k j Rs r I' /\
+        I = (((c', l'), (c, l)) |: I').
+  Proof.
+    intros H; inv H.
+    do 7 eexists.
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption | reflexivity].
+  Qed.
+
+  Lemma cbstep_case_inv {A c bdr δ β ρ x l cl j Rs r I} :
+    cbstep A c bdr δ β ρ (Ecase x l cl) j Rs r I ->
+    exists A' c' l' t vs e I',
+      M.get x ρ = Some (CTag A' c' l' (CVconstr t vs)) /\
+        find_tag cl t e /\
+        (c' <> c -> (AVconstr l' t \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) /\
+        cbstep_fuel A c bdr δ β ρ e j Rs r I' /\
+        I = (((c', l'), (c, l)) |: I').
+  Proof.
+    intros H; inv H.
+    do 7 eexists.
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption | reflexivity].
+  Qed.
+
+End CbstepInversion.
+
 Lemma cbstep_fuel_cboundary_res A c δ β ρ e i Rs r I :
   cbstep_fuel A c true δ β ρ e i Rs r I ->
   cboundary_res r.

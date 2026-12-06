@@ -942,150 +942,6 @@ Proof.
   split; [exact Hlabel | split; [apply well_scoped_intro; exact Hfree | exact Hkind]].
 Qed.
 
-(* Inversion Lemmas for the Source (Analysis) Semantics *)
-Lemma An_cbstep_fuel_inv {A c bdr ρ e j Rs r I} :
-  An.cbstep_fuel A c bdr ρ e j Rs r I ->
-  (j = 0 /\ r = An.COOT /\ I = Empty_set _) \/
-    (exists j',
-        j = S j' /\
-          An.cbstep A c bdr ρ e j' Rs r I /\
-          An.approx_res Rs r /\
-          approx_int c (An.ai_int A) I /\
-          An.cresult c A Rs r /\
-          (if bdr then An.cboundary_res r else True)).
-Proof.
-  intros H; inv H.
-  - left; split; [reflexivity | split; reflexivity].
-  - right; eexists; split; [reflexivity |].
-    split; [assumption | split; [assumption | split; [assumption | split; assumption]]].
-Qed.
-
-(* A call binding a returned value: the call is internal (the callee wears
-   the caller's color, its parameters are bound as the caller sees them, and
-   its body runs off the boundary) or foreign (the callee has escaped, so have
-   the arguments, and its body runs at the boundary). *)
-Lemma An_cbstep_letapp_Res_inv {A c bdr ρ x f l xs k j Rs v I} :
-  An.cbstep A c bdr ρ (Eletapp x f l xs k) j Rs (An.CRes v) I ->
-  exists A' c' l' f' ρ' xs' e vs ρ'' j1 j2 v' I1 I2 bdr',
-    M.get f ρ = Some (An.CTag A' c' l' (An.CVfun f' ρ' xs' e)) /\
-      get_list xs ρ = Some vs /\
-      set_lists xs' vs (M.set f' (An.CTag A' c' l' (An.CVfun f' ρ' xs' e)) ρ') = Some ρ'' /\
-      j = j1 + j2 /\
-      I = ((((c', l'), (c, l)) |: I1) :|: I2) /\
-      An.cbstep_fuel A' c' bdr' ρ'' e j1 (An.ai_ret A' l') (An.CRes v') I1 /\
-      ((c' = c /\ Forall2 (An.cbinding c A) xs' vs /\ bdr' = false) \/
-         (c <> c' /\ (An.AVfun l' f' xs' e \in An.ai_esc A') /\
-            Forall (An.cescaped c') vs /\ bdr' = true)) /\
-      An.cescaped c v' /\
-      An.cbinding c A x v' /\
-      An.cbstep_fuel A c bdr (M.set x v' ρ) k j2 Rs (An.CRes v) I2.
-Proof.
-  intros H; inv H.
-  - (* An.Cbstep_letapp_External_Res *)
-    do 15 eexists.
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [reflexivity |].
-    split; [reflexivity |].
-    split; [eassumption |].
-    split; [right; split; [eassumption | split; [eassumption | split; [eassumption | reflexivity]]] |].
-    split; [eassumption | split; eassumption].
-  - (* An.Cbstep_letapp_Internal_Res *)
-    do 15 eexists.
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [reflexivity |].
-    split; [reflexivity |].
-    split; [eassumption |].
-    split; [left; split; [reflexivity | split; [eassumption | reflexivity]] |].
-    split; [eassumption | split; eassumption].
-Qed.
-
-(* A tail call returning a value: internal or foreign, as for
-   `An_cbstep_letapp_Res_inv`, and the body returns the result itself. *)
-Lemma An_cbstep_app_Res_inv {A c bdr ρ f l xs j Rs v I} :
-  An.cbstep A c bdr ρ (Eapp f l xs) j Rs (An.CRes v) I ->
-  exists A' c' l' f' ρ' xs' e vs ρ'' I1 bdr',
-    M.get f ρ = Some (An.CTag A' c' l' (An.CVfun f' ρ' xs' e)) /\
-      get_list xs ρ = Some vs /\
-      set_lists xs' vs (M.set f' (An.CTag A' c' l' (An.CVfun f' ρ' xs' e)) ρ') = Some ρ'' /\
-      I = (((c', l'), (c, l)) |: I1) /\
-      An.cbstep_fuel A' c' bdr' ρ'' e j (An.ai_ret A' l') (An.CRes v) I1 /\
-      ((c' = c /\ Forall2 (An.cbinding c A) xs' vs /\ bdr' = false) \/
-         (c <> c' /\ (An.AVfun l' f' xs' e \in An.ai_esc A') /\
-            Forall (An.cescaped c') vs /\ bdr' = true)).
-Proof.
-  intros H; inv H.
-  - (* An.Cbstep_app_External *)
-    do 11 eexists.
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [reflexivity |].
-    split; [eassumption |].
-    right; split; [eassumption | split; [eassumption | split; [eassumption | reflexivity]]].
-  - (* An.Cbstep_app_Internal *)
-    do 11 eexists.
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [eassumption |].
-    split; [reflexivity |].
-    split; [eassumption |].
-    left; split; [reflexivity | split; [eassumption | reflexivity]].
-Qed.
-
-Lemma An_cbstep_constr_inv {A c bdr ρ x l t ys k j Rs r I} :
-  An.cbstep A c bdr ρ (Econstr x l t ys k) j Rs r I ->
-  exists vs,
-    get_list ys ρ = Some vs /\
-      Forall (An.cflows c A (An.ai_fld A l)) vs /\
-      An.cbstep_fuel A c bdr (M.set x (An.CTag A c l (An.CVconstr t vs)) ρ) k j Rs r I /\
-      (An.AVconstr l t \in An.ai_env A x).
-Proof.
-  intros H; inv H.
-  eexists; split; [eassumption | split; [eassumption | split; eassumption]].
-Qed.
-
-Lemma An_cbstep_proj_inv {A c bdr ρ x l n y k j Rs r I} :
-  An.cbstep A c bdr ρ (Eproj x l n y k) j Rs r I ->
-  exists A' c' l' t vs v I',
-    M.get y ρ = Some (An.CTag A' c' l' (An.CVconstr t vs)) /\
-      nth_error vs n = Some v /\
-      (c' <> c -> (An.AVconstr l' t \in An.ai_esc A') /\ ((l', l_top_elim) \in An.ai_int A')) /\
-      An.cescaped c v /\
-      An.cbinding c A x v /\
-      An.cbstep_fuel A c bdr (M.set x v ρ) k j Rs r I' /\
-      I = (((c', l'), (c, l)) |: I').
-Proof.
-  intros H; inv H.
-  do 7 eexists.
-  split; [eassumption |].
-  split; [eassumption |].
-  split; [eassumption |].
-  split; [eassumption |].
-  split; [eassumption |].
-  split; [eassumption | reflexivity].
-Qed.
-
-Lemma An_cbstep_case_inv {A c bdr ρ x l cl j Rs r I} :
-  An.cbstep A c bdr ρ (Ecase x l cl) j Rs r I ->
-  exists A' c' l' t vs e I',
-    M.get x ρ = Some (An.CTag A' c' l' (An.CVconstr t vs)) /\
-      find_tag cl t e /\
-      (c' <> c -> (An.AVconstr l' t \in An.ai_esc A') /\ ((l', l_top_elim) \in An.ai_int A')) /\
-      An.cbstep_fuel A c bdr ρ e j Rs r I' /\
-      I = (((c', l'), (c, l)) |: I').
-Proof.
-  intros H; inv H.
-  do 7 eexists.
-  split; [eassumption |].
-  split; [eassumption |].
-  split; [eassumption |].
-  split; [eassumption | reflexivity].
-Qed.
-
 (* A constructor and its elimination share a web: the elimination edge is
    predicted by the analysis of the eliminating unit `c`, and, if the
    constructor is foreign, also by the analysis of its own unit `c'`; when
@@ -1400,9 +1256,9 @@ Section Compat.
     subst A W.
     destruct r1 as [| v1].
     - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
-    - destruct (An_cbstep_fuel_inv Hstep) as [[_ [Heq _]] | [n1 [-> [Hb [_ [Hint [Hok _]]]]]]];
+    - destruct (An.cbstep_fuel_inv Hstep) as [[_ [Heq _]] | [n1 [-> [Hb [_ [Hint [Hok _]]]]]]];
         [discriminate Heq |].
-      destruct (An_cbstep_app_Res_inv Hb)
+      destruct (An.cbstep_app_Res_inv Hb)
         as [A' [c' [l' [f' [ρ1' [xs' [e [vs1 [ρ3 [I2 [bdr'
              [Hget1 [Hgl1 [Hset1 [-> [Hrun1 Hcall]]]]]]]]]]]]]]]].
       destruct i as [| i]; [lia |].
@@ -1441,9 +1297,9 @@ Section Compat.
     subst A W.
     destruct r1 as [| v1].
     - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
-    - destruct (An_cbstep_fuel_inv Hstep) as [[_ [Heq _]] | [n1 [-> [Hb [_ [Hint _]]]]]];
+    - destruct (An.cbstep_fuel_inv Hstep) as [[_ [Heq _]] | [n1 [-> [Hb [_ [Hint _]]]]]];
         [discriminate Heq |].
-      destruct (An_cbstep_letapp_Res_inv Hb)
+      destruct (An.cbstep_letapp_Res_inv Hb)
         as [A' [c' [l' [f' [ρ1' [xs' [e [vs1 [ρ3 [n2 [n3 [v [I2 [I3 [bdr'
              [Hget1 [Hgl1 [Hset1 [-> [-> [Hrun1 [Hcall [Hesc_v [Hbind_v Hrun_k]]]]]]]]]]]]]]]]]]]]]]]].
       destruct i as [| i]; [lia |].
@@ -1483,9 +1339,9 @@ Section Compat.
     unfold well_annotated, E, E'.
     intros Hw Hkind Hys Hk θ bdr Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
     subst A W.
-    destruct (An_cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb _]]]].
+    destruct (An.cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb _]]]].
     - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
-    - destruct (An_cbstep_constr_inv Hb) as [vs1 [Hgl1 [Hfl1 [Hstep1 Hx]]]].
+    - destruct (An.cbstep_constr_inv Hb) as [vs1 [Hgl1 [Hfl1 [Hstep1 Hx]]]].
       destruct (G_get_list _ _ HG ys vs1 Hys Hgl1) as [vs2 [Hgl2 HVs]].
       pose proof (An.cescaped_env_get_list (G_cescaped_env _ _ HG) _ _ Hys Hgl1) as Hesc_vs.
 
@@ -1534,9 +1390,9 @@ Section Compat.
     unfold well_annotated, E, E'.
     intros Hw Hkind Hy Hk θ bdr Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
     subst A W.
-    destruct (An_cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb [_ [Hint _]]]]]].
+    destruct (An.cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb [_ [Hint _]]]]]].
     - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
-    - destruct (An_cbstep_proj_inv Hb)
+    - destruct (An.cbstep_proj_inv Hb)
         as [A' [c' [l' [t [vs1 [v1 [I' [Hgety1 [Hnth1 [Hext [Hesc1 [Hbind1 [Hstep1 ->]]]]]]]]]]]]].
       destruct i as [| i]; [lia |].
       destruct (G_get _ _ HG y _ Hy Hgety1) as [v2y [Hgety2 HVy]].
@@ -1568,9 +1424,9 @@ Section Compat.
   Proof.
     unfold well_annotated, E, E'.
     intros θ bdr Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
-    destruct (An_cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb _]]]].
+    destruct (An.cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb _]]]].
     - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
-    - destruct (An_cbstep_case_inv Hb) as [A' [c' [l' [t [vs1 [e' [I' [_ [Hft _]]]]]]]]].
+    - destruct (An.cbstep_case_inv Hb) as [A' [c' [l' [t [vs1 [e' [I' [_ [Hft _]]]]]]]]].
       inv Hft.
   Qed.
 
@@ -1585,10 +1441,10 @@ Section Compat.
     unfold well_annotated, E, E'.
     intros Hw Hkind Hx He Hcl θ bdr Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
     subst A W.
-    destruct (An_cbstep_fuel_inv Hstep)
+    destruct (An.cbstep_fuel_inv Hstep)
       as [[-> [-> ->]] | [n1 [-> [Hb [Hres [Hint [Hok Hbd]]]]]]].
     - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
-    - destruct (An_cbstep_case_inv Hb)
+    - destruct (An.cbstep_case_inv Hb)
         as [A' [c' [l' [t' [vs1 [e' [I' [Hgetx1 [Hft [Hext [Hstep1 ->]]]]]]]]]]].
       destruct (G_get _ _ HG x _ Hx Hgetx1) as [v2x [Hgetx2 HVx]].
       pose proof (An.wf_cval_CTag_inv (V_wf_cval_l _ _ HVx)) as [HA' _]; subst A'.
