@@ -236,7 +236,7 @@ Section LRBase.
               match i with
               | 0 => True
               | S i0 =>
-                  forall (bdr : bool) (δ : calls) j c vs1 vs2 ρ3 ρ4,
+                  forall (δ : calls) j c vs1 vs2 ρ3 ρ4,
                     j <= i0 ->
                     Forall2 (V (i0 - (i0 - j))) vs1 vs2 ->
                     set_lists xs1 vs1 (M.set f1 (An.CTag A1 c1 l1 (An.CVfun f1 β1 ρ1 xs1 e1)) ρ1) = Some ρ3 ->
@@ -253,22 +253,19 @@ Section LRBase.
                     (* 2. the abstract callee context is recorded *)
                     (δ_hat \in ai_ctx A1 l2) ->
 
-                    (* 3. closures that may cross the program boundary *)
-                    (if bdr then An.AVfun l1 f1 β1 xs1 e1 \in An.ai_esc A1 else True) ->
+                    (* 3. foreign call: the closure has escaped its unit, so the call
+                          crosses the program boundary (`bdr = negb (c1 =? c)` below) *)
+                    (c1 <> c -> An.AVfun l1 f1 β1 xs1 e1 \in An.ai_esc A1) ->
 
                     (* Invariants for the arguments *)
                     (* 1. invariants for escaped values and variable bindings *)
                     Forall (An.cescaped c1) vs1 ->
                     Forall2 (fun x v => An.cbinding c1 A1 x δ_hat v) xs1 vs1 ->
 
-                    (* TODO: move above *)
-                    (* 2. invariants for foreign call: the closure has escaped its unit *)
-                    (c1 <> c -> AVfun l1 f1 β1 xs1 e1 \in ai_esc A1) ->
-
-                    (* 3. exposed closure: the arguments are exposed *)
+                    (* 2. exposed closure: the arguments are exposed *)
                     (w2 \in Exposed -> Forall to_exposed vs2) ->
 
-                    E' V A1 c1 bdr (An.ai_ret A1 (l1, δ_hat)) W2 (exposedb w2) (i0 - (i0 - j)) δ' (abenv_set_list xs1 δ_hat (M.set f1 δ_hat β1)) ρ3 ρ4 e1
+                    E' V A1 c1 (negb (c1 =? c)) (An.ai_ret A1 (l1, δ_hat)) W2 (exposedb w2) (i0 - (i0 - j)) δ' (abenv_set_list xs1 δ_hat (M.set f1 δ_hat β1)) ρ3 ρ4 e1
               end
 
         | _, _ => False

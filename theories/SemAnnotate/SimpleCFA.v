@@ -1749,7 +1749,7 @@ Section LRBase.
                   match i with
                   | 0 => True
                   | S i0 =>
-                      forall (bdr : bool) j c vs1 vs2 ρ3 ρ4,
+                      forall j c vs1 vs2 ρ3 ρ4,
                         j <= i0 ->
                         Forall2 (V (i0 - (i0 - j))) vs1 vs2 ->
                         set_lists xs1 vs1 (M.set f1 (Tag l1 (Vfun f1 ρ1 xs1 e1)) ρ1) = Some ρ3 ->
@@ -1759,13 +1759,12 @@ Section LRBase.
                         Forall (cescaped c2) vs2 ->
                         Forall2 (cbinding c2 A2) xs2 vs2 ->
 
-                        (* invariants for foreign call: the closure has escaped its unit *)
+                        (* invariants for foreign call: the closure has escaped its unit,
+                           so the call crosses the program boundary
+                           (`bdr = negb (c2 =? c)` below) *)
                         (c2 <> c -> AVfun l2 f2 xs2 e2 \in ai_esc A2) ->
 
-                        (* invariants for closures that may cross the program boundary *)
-                        (if bdr then AVfun l2 f2 xs2 e2 \in ai_esc A2 else True) ->
-
-                        E' V A2 c2 bdr (i0 - (i0 - j)) ρ3 ρ4 e1 (ai_ret A2 l2)
+                        E' V A2 c2 (negb (c2 =? c)) (i0 - (i0 - j)) ρ3 ρ4 e1 (ai_ret A2 l2)
                   end
 
             | _, _ => False
@@ -2074,9 +2073,9 @@ Section LRBase.
     - (* closure *)
       destruct HV as [Hf [Hxs [He [Hsite [Haenv [Hesc [Hloc HV]]]]]]].
       refine (conj Hf (conj Hxs (conj He (conj Hsite (conj Haenv (conj Hesc (conj Hloc _))))))).
-      intros bdr j0 c vs1 vs2 ρ3 ρ4 Hj0.
+      intros j0 c vs1 vs2 ρ3 ρ4 Hj0.
       rewrite (normalize_step j j0 Hj0).
-      specialize (HV bdr j0 c vs1 vs2 ρ3 ρ4 ltac:(lia)).
+      specialize (HV j0 c vs1 vs2 ρ3 ρ4 ltac:(lia)).
       rewrite (normalize_step i j0 ltac:(lia)) in HV.
       exact HV.
     - (* constructor, down to 0 *)
@@ -2321,7 +2320,15 @@ Section Compat.
       intros; (repeat split; auto).
 
     eapply (He _ _ _ eq_refl Hesc Hack) with (i := (i - (i - j))) (ρ1 :=  ρ3) (ρ2 := ρ4); eauto.
-    - destruct bdr; auto.
+    - (* a foreign call crosses the boundary: the closure has escaped, so its
+         returns escape too *)
+      match goal with
+      | |- context [negb (c =? ?c')] =>
+          destruct (Nat.eqb_spec c c') as [_ | Hneq]; simpl; [exact I |];
+          match goal with
+          | [Hfesc : c <> c' -> _ |- _] => specialize (Hfesc Hneq)
+          end
+      end.
       destruct (Hesc c) as [_ [Hres _]].
       fcrush.
     - eapply G_subset; eauto.
@@ -2587,7 +2594,7 @@ Section Compat.
 
       assert (HE : E θ  A0 c1 (negb (c1 =? c)) (i - (i - i)) ρ'' ρ4 e0 (ai_ret A0 l0)).
       {
-        eapply (HV _ i c vs vs2); eauto.
+        eapply (HV i c vs vs2); eauto.
         - apply V_mono_Forall with (S i); auto; lia.
         - destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc].
           + (* internal call *)
@@ -2647,12 +2654,6 @@ Section Compat.
           pose proof (cescaped_env_get f _ (G_cescaped_env _ H) Hf Heqfv2) as Hf_esc.
           unfold cescaped, aval_of in Hf_esc.
           exact (Hf_esc Hneq).
-
-        - (* only a foreign call runs the body at the boundary, and then the
-             closure has escaped *)
-          destruct (Nat.eqb_spec c1 c); simpl; auto.
-          pose proof (cescaped_env_get f _ (G_cescaped_env _ H) Hf Heqfv2) as Hf_esc.
-          unfold cescaped, aval_of in Hf_esc; eauto.
       }
 
       apply (E_mono θ _ i) in HE; try lia.

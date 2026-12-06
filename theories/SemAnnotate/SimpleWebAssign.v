@@ -236,7 +236,7 @@ Section LRBase.
               match i with
               | 0 => True
               | S i0 =>
-                  forall (bdr : bool) j c vs1 vs2 ρ3 ρ4,
+                  forall j c vs1 vs2 ρ3 ρ4,
                     j <= i0 ->
                     Forall2 (V (i0 - (i0 - j))) vs1 vs2 ->
                     set_lists xs1 vs1 (M.set f1 (An.CTag A1 c1 l1 (An.CVfun f1 ρ1 xs1 e1)) ρ1) = Some ρ3 ->
@@ -246,16 +246,14 @@ Section LRBase.
                     Forall (An.cescaped c1) vs1 ->
                     Forall2 (An.cbinding c1 A1) xs1 vs1 ->
 
-                    (* foreign call: the closure has escaped its unit *)
+                    (* foreign call: the closure has escaped its unit, so the call
+                       crosses the program boundary (`bdr = negb (c1 =? c)` below) *)
                     (c1 <> c -> AVfun l2 f2 xs2 e2 \in ai_esc A1) ->
 
                     (* exposed closure: the arguments are exposed *)
                     (w2 \in Exposed -> Forall to_exposed vs2) ->
 
-                    (* closures that may cross the program boundary *)
-                    (if bdr then An.AVfun l1 f1 xs1 e1 \in An.ai_esc A1 else True) ->
-
-                    E' V A1 c1 bdr (An.ai_ret A1 l1) W2 (exposedb w2) (i0 - (i0 - j)) ρ3 ρ4 e1
+                    E' V A1 c1 (negb (c1 =? c)) (An.ai_ret A1 l1) W2 (exposedb w2) (i0 - (i0 - j)) ρ3 ρ4 e1
               end
 
         | _, _ => False
@@ -520,9 +518,9 @@ Section LRBase.
     - (* closure *)
       destruct HV as [Hk [Hf [Hxs [He [Hsub [Hsite [Hesc [Hloc HV]]]]]]]].
       refine (conj Hk (conj Hf (conj Hxs (conj He (conj Hsub (conj Hsite (conj Hesc (conj Hloc _)))))))).
-      intros bdr j0 c vs1 vs2 ρ3 ρ4 Hj0.
+      intros j0 c vs1 vs2 ρ3 ρ4 Hj0.
       rewrite (normalize_step j j0 Hj0).
-      specialize (HV bdr j0 c vs1 vs2 ρ3 ρ4 ltac:(lia)).
+      specialize (HV j0 c vs1 vs2 ρ3 ρ4 ltac:(lia)).
       rewrite (normalize_step i j0 ltac:(lia)) in HV.
       exact HV.
     - (* constructor, down to 0 *)
@@ -1190,7 +1188,15 @@ Section Compat.
       intros; (repeat split; auto).
 
     eapply (He _ _ _ _ _ eq_refl Hesc) with (i := (i - (i - j))) (ρ1 :=  ρ3) (ρ2 := ρ4); eauto.
-    - destruct bdr; auto.
+    - (* a foreign call crosses the boundary: the closure has escaped, so its
+         returns escape too *)
+      match goal with
+      | |- context [negb (c =? ?c')] =>
+          destruct (Nat.eqb_spec c c') as [_ | Hneq]; simpl; [exact I |];
+          match goal with
+          | [Hfesc : c <> c' -> _ |- _] => specialize (Hfesc Hneq)
+          end
+      end.
       destruct (Hesc c) as [_ [Hres _]].
       fcrush.
     - destruct (exposed_reflect w) as [Hwx | _]; auto.
@@ -1328,8 +1334,9 @@ Section Compat.
         eapply AExp_param; [exact Hsite | | exact Hy | exact Hav].
         apply (Hexp _ _ Hw2); exact Hwx. }
 
-      pose proof (HVb false i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args Hbind_params
-                    (fun Hneq => False_ind _ (Hneq eq_refl)) Hexvs2 I) as HE.
+      pose proof (HVb i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args Hbind_params
+                    (fun Hneq => False_ind _ (Hneq eq_refl)) Hexvs2) as HE.
+      rewrite Nat.eqb_refl in HE.
       destruct (HE j (An.CRes v) I1 ltac:(lia) Hrun1) as [j2 [r2 [Hrun2 HR]]].
       destruct r2 as [| v2]; [exact (False_ind _ HR) |].
       change (V θ ω (i - (i - i) - j) v v2) in HR.
@@ -1363,8 +1370,9 @@ Section Compat.
       (* the arguments escape, hence are exposed *)
       pose proof (V_exposed_Forall_escaped θ ω Hω Hneqc HVs Hesc_args Hesc_args') as Hexvs2.
 
-      pose proof (HVb true i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args' Hbind_params
-                    (fun _ => Hfesc) (fun _ => Hexvs2) Hfesc) as HE.
+      pose proof (HVb i c vs1 vs2 ρ3 ρ4 (le_n i) HVs' Hset1 Hset2 Hesc_args' Hbind_params
+                    (fun _ => Hfesc) (fun _ => Hexvs2)) as HE.
+      rewrite (proj2 (Nat.eqb_neq c' c) (not_eq_sym Hneqc)) in HE.
       destruct (HE j (An.CRes v) I1 ltac:(lia) Hrun1) as [j2 [r2 [Hrun2 HR]]].
       destruct r2 as [| v2]; [exact (False_ind _ HR) |].
       change (V θ ω (i - (i - i) - j) v v2) in HR.

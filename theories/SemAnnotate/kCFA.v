@@ -2078,7 +2078,7 @@ Section LRBase.
                   match i with
                   | 0 => True
                   | S i0 =>
-                      forall (bdr : bool) (δ : calls) j c l vs1 vs2 ρ3 ρ4,
+                      forall (δ : calls) j c l vs1 vs2 ρ3 ρ4,
                         j <= i0 ->
                         Forall2 (V (i0 - (i0 - j))) vs1 vs2 ->
                         set_lists xs1 vs1 (M.set f1 (Tag l1 (Vfun f1 ρ1 xs1 e1)) ρ1) = Some ρ3 ->
@@ -2098,19 +2098,15 @@ Section LRBase.
                         (* 2. the abstract callee context is recorded *)
                         (δ_hat \in ai_ctx A2 l2) ->
 
-                        (* 3. invariants for closures that may cross the program boundary *)
-                        (if bdr then AVfun l2 f2 β2 xs2 e2 \in ai_esc A2 else True) ->
+                        (* 3. foreign call: the closure has escaped its unit, so the call
+                              crosses the program boundary (`bdr = negb (c2 =? c)` below) *)
+                        (c2 <> c -> AVfun l2 f2 β2 xs2 e2 \in ai_esc A2) ->
 
-                        (* Invariants for the arguments *)
-                        (* 1. invariants for escaped values and variable bindings *)
+                        (* Invariants for the arguments: escaped values and variable bindings *)
                         Forall (cescaped c2) vs2 ->
                         Forall2 (fun x v => cbinding c2 A2 x δ_hat v) xs2 vs2 ->
 
-                        (* TODO: move above *)
-                        (* 2. invariants for foreign call: the closure has escaped its unit *)
-                        (c2 <> c -> AVfun l2 f2 β2 xs2 e2 \in ai_esc A2) ->
-
-                        E' V A2 c2 bdr (i0 - (i0 - j)) ρ3
+                        E' V A2 c2 (negb (c2 =? c)) (i0 - (i0 - j)) ρ3
                           δ' (abenv_set_list xs2 δ_hat (M.set f2 δ_hat β2))
                           ρ4 e1 (ai_ret A2 (l2, δ_hat))
                   end
@@ -2431,9 +2427,9 @@ Section LRBase.
     - (* closure *)
       destruct HV as [Hf [Hxs [He [Haenv [Hesc [Hbind HV]]]]]].
       refine (conj Hf (conj Hxs (conj He (conj Haenv (conj Hesc (conj Hbind _)))))).
-      intros bdr δ j0 c l vs1 vs2 ρ3 ρ4 Hj0.
+      intros δ j0 c l vs1 vs2 ρ3 ρ4 Hj0.
       rewrite (normalize_step j j0 Hj0).
-      specialize (HV bdr δ j0 c l vs1 vs2 ρ3 ρ4 ltac:(lia)).
+      specialize (HV δ j0 c l vs1 vs2 ρ3 ρ4 ltac:(lia)).
       rewrite (normalize_step i j0 ltac:(lia)) in HV.
       exact HV.
     - (* constructor, down to 0 *)
@@ -2679,7 +2675,15 @@ Section Compat.
       intros; (repeat split; auto).
 
     eapply (He _ _ _ _ _ eq_refl Hesc) with (i := (i - (i - j))) (ρ1 :=  ρ3) (ρ2 := ρ4); eauto.
-    - destruct bdr; auto.
+    - (* a foreign call crosses the boundary: the closure has escaped, so its
+         returns escape too *)
+      match goal with
+      | |- context [negb (c =? ?c')] =>
+          destruct (Nat.eqb_spec c c') as [_ | Hneq]; simpl; [exact I |];
+          match goal with
+          | [Hfesc : c <> c' -> _ |- _] => specialize (Hfesc Hneq)
+          end
+      end.
       destruct (Hesc c) as [_ [Hres _]].
       fcrush.
     - eapply G_subset; eauto.
@@ -2969,7 +2973,7 @@ Section Compat.
 
       assert (HE : E θ A0 c1 (negb (c1 =? c)) (i - (i - i)) ρ'' (push (c, l) δ) (abenv_set_list xs0 (acalls_of c1 (push (c, l) δ)) (M.set v0 (acalls_of c1 (push (c, l) δ)) β0)) ρ4 e0 (ai_ret A0 (l0, acalls_of c1 (push (c, l) δ)))).
       {
-        eapply (HV _ _ i c _ vs vs2); eauto.
+        eapply (HV _ i c _ vs vs2); eauto.
         - apply V_mono_Forall with (S i); auto; lia.
 
         (* Note the following cases all have similar forms *)
@@ -3027,8 +3031,6 @@ Section Compat.
             unfold analysis_context_escape_ok, escapes_ok in Hescθ.
             destruct (Hescθ c1) as [_ [Hesc_fun _]].
             destruct (Hesc_fun _ _ _ _ _ Hesc2 (acalls_of c1 (push (c, l) δ))) as [Hctx _]; auto.
-
-        - destruct (Nat.eqb_spec c1 c); simpl; auto.
 
         - destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc].
           + (* internal call *)
