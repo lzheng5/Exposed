@@ -8,7 +8,8 @@ From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util RelComp.
 From LambdaANF Require Import ANF.
-From SemAnnotate Require Import LabeledANF Label SimpleCFA SimpleWebAssign Rewrite.
+From SemAnnotate Require Import LabeledANF Label WebAssignANF Rewrite CFAComp.
+From SemAnnotate Require SimpleCFAComp kCFAComp.
 From LambdaWeb Require Import ANF.
 
 (* Compositionality of The Analysis Pipeline *)
@@ -16,127 +17,113 @@ From LambdaWeb Require Import ANF.
 Module AS := LambdaANF.ANF.
 Module L := Label.
 Module AL := LabeledANF.
-Module An := SimpleCFA.
-Module Aw := SimpleWebAssign.
 Module R := Rewrite.
 Module AT := LambdaWeb.ANF.
+
+(* The pipeline, parameterized by its CFA component `C` (an analysis followed
+   by the web assignment it justifies, see `CFAComp`):
+
+     LambdaANF --L--> LabeledANF --C--> WebAssignANF --R--> LambdaWeb *)
+Module Pipeline (C : CFA_COMP).
 
 Section Comp.
 
   Definition trans_correct_top := Cross L.trans_correct_top
-                                    (Cross An.trans_correct_top
-                                       (Cross Aw.trans_correct_top
-                                          R.trans_correct_top)).
+                                    (Cross C.trans_correct_top
+                                       R.trans_correct_top).
 
-  (* The relations are parameterized by the analysis context `θ` and the web map
-   c    ontext `ω`, as the middle of the pipeline works on colored objects. *)
-  Definition V θ ω :=
+  (* The relations are parameterized by the context `c` of the CFA component
+     (the analysis context and the web map context), as the middle of the
+     pipeline works on colored objects. *)
+  Definition V c :=
     Cross (fun v1 v2 => forall k, L.V k v1 v2)
-      (Cross (fun v1 v2 => forall k, An.V_top θ k v1 v2)
-         (Cross (fun v1 v2 => forall k, Aw.V_top θ ω k v1 v2)
-            (fun v1 v2 => forall k, R.V_top k v1 v2))).
+      (Cross (C.V c)
+         (fun v1 v2 => forall k, R.V_top k v1 v2)).
 
-  Definition R θ ω :=
+  Definition R c :=
     Cross (fun r1 r2 => forall k, L.R k r1 r2)
-      (Cross (fun r1 r2 => forall k, An.R_top θ k r1 r2)
-         (Cross (fun r1 r2 => forall k, Aw.R_top θ ω k r1 r2)
-            (fun r1 r2 => forall k, R.R_top k r1 r2))).
+      (Cross (C.R c)
+         (fun r1 r2 => forall k, R.R_top k r1 r2)).
 
-  Definition G θ ω Γ1 :=
+  Definition G c Γ1 :=
     Cross (fun ρ1 ρ2 => forall k, L.G k Γ1 ρ1 ρ2)
-      (Cross (fun ρ1 ρ2 => forall k, An.G_top θ k Γ1 ρ1 ρ2)
-         (Cross (fun ρ1 ρ2 => forall k, Aw.G_top θ ω k Γ1 ρ1 ρ2)
-            (fun ρ1 ρ2 => forall k, R.G_top k Γ1 ρ1 ρ2))).
+      (Cross (C.G c Γ1)
+         (fun ρ1 ρ2 => forall k, R.G_top k Γ1 ρ1 ρ2)).
 
-  Lemma V_wf_val_r θ ω v1 v2:
-    V θ ω v1 v2 ->
+  Lemma V_wf_val_r c v1 v2:
+    V c v1 v2 ->
     AT.wf_val v2.
   Proof.
     unfold V, Cross.
-    intros [v3 [_ [v4 [_ [v5 [_ HR]]]]]].
+    intros [v3 [_ [v4 [_ HR]]]].
     exact (R.V_top_wf_val_r (HR 0)).
   Qed.
 
-  Lemma V_exposed_r θ ω v1 v2:
-    V θ ω v1 v2 ->
+  Lemma V_exposed_r c v1 v2:
+    V c v1 v2 ->
     exposed v2.
   Proof.
     unfold V, Cross.
-    intros [v3 [_ [v4 [_ [v5 [_ HR]]]]]].
+    intros [v3 [_ [v4 [_ HR]]]].
     exact (R.V_top_exposed_r (HR 0)).
   Qed.
 
-  Lemma R_V θ ω v1 v2:
-    R θ ω (AS.Res v1) (AT.Res v2) ->
-    V θ ω v1 v2.
+  Lemma R_V c v1 v2:
+    R c (AS.Res v1) (AT.Res v2) ->
+    V c v1 v2.
   Proof.
     unfold R, V, Cross.
-    intros [r3 [HL [r4 [HA [r5 [HW HR]]]]]].
+    intros [r3 [HL [r4 [HC HR]]]].
     destruct r3 as [| v3]; [destruct (HL 0) |].
-    destruct r4 as [| v4]; [destruct (HA 0) |].
-    destruct r5 as [| v5]; [destruct (HW 0) |].
+    destruct (C.R_res_inv_l _ _ _ HC) as [v4 [-> HV]].
     exists v3; split; [exact HL |].
-    exists v4; split; [exact HA |].
-    exists v5; split; [exact HW | exact HR].
+    exists v4; split; [exact HV | exact HR].
   Qed.
 
-  Lemma R_res_inv_l θ ω v1 r2 :
-    R θ ω (AS.Res v1) r2 ->
-    exists v2, r2 = AT.Res v2 /\ V θ ω v1 v2.
+  Lemma R_res_inv_l c v1 r2 :
+    R c (AS.Res v1) r2 ->
+    exists v2, r2 = AT.Res v2 /\ V c v1 v2.
   Proof.
     intros H.
-    pose proof H as [r3 [HL [r4 [HA [r5 [HW HR]]]]]].
+    pose proof H as [r3 [HL [r4 [HC HR]]]].
     destruct r3 as [| v3]; [destruct (HL 0) |].
-    destruct r4 as [| v4]; [destruct (HA 0) |].
-    destruct r5 as [| v5]; [destruct (HW 0) |].
+    destruct (C.R_res_inv_l _ _ _ HC) as [v4 [-> _]].
     destruct r2 as [| v2]; [destruct (HR 0) |].
     exists v2; split; [reflexivity | apply R_V; exact H].
   Qed.
 
-  Lemma G_wf_env_r {θ ω Γ1 ρ1 ρ2} :
-    G θ ω Γ1 ρ1 ρ2 ->
+  Lemma G_wf_env_r {c Γ1 ρ1 ρ2} :
+    G c Γ1 ρ1 ρ2 ->
     AT.wf_env ρ2.
   Proof.
     unfold G, Cross.
-    intros [ρ3 [_ [ρ4 [_ [ρ5 [_ HR]]]]]].
+    intros [ρ3 [_ [ρ4 [_ HR]]]].
     exact (R.G_top_wf_env_r _ _ _ _ (HR 0)).
   Qed.
 
-  Lemma G_subset θ ω Γ1 Γ2 ρ1 ρ2 :
-    G θ ω Γ1 ρ1 ρ2 ->
+  Lemma G_subset c Γ1 Γ2 ρ1 ρ2 :
+    G c Γ1 ρ1 ρ2 ->
     Γ2 \subset Γ1 ->
-    G θ ω Γ2 ρ1 ρ2.
+    G c Γ2 ρ1 ρ2.
   Proof.
     unfold G, Cross.
-    intros [ρ3 [HL [ρ4 [HA [ρ5 [HW HR]]]]]] Hsub.
+    intros [ρ3 [HL [ρ4 [HC HR]]]] Hsub.
     exists ρ3; split; [intros k; eapply L.G_subset; eauto |].
-    exists ρ4; split; [intros k; eapply An.G_top_subset; eauto |].
-    exists ρ5; split; [intros k; eapply Aw.G_top_subset; eauto |].
+    exists ρ4; split; [eapply C.G_subset; eauto |].
     intros k; eapply R.G_top_subset; eauto.
   Qed.
 
   (* The empty environments are related along the pipeline when there are no
-   free variables. *)
-  Lemma G_empty θ ω Γ :
+     free variables. *)
+  Lemma G_empty c Γ :
     Γ \subset (Empty_set _) ->
-    G θ ω Γ (M.empty _) (M.empty _).
+    G c Γ (M.empty _) (M.empty _).
   Proof.
     intros Hclosed.
     unfold G, Cross.
     exists (M.empty _); split.
     { intros k x Hx; apply Hclosed in Hx; inv Hx. }
-    exists (M.empty _); split.
-    { intros k; split; [| split].
-      - constructor.
-        + intros x v Hget; rewrite M.gempty in Hget; discriminate.
-        + intros x Hx; apply Hclosed in Hx; inv Hx.
-      - constructor; intros x v Hget; rewrite M.gempty in Hget; discriminate.
-      - intros x Hx; apply Hclosed in Hx; inv Hx. }
-    exists (M.empty _); split.
-    { intros k; split; [| split].
-      - constructor; intros x v Hget; rewrite M.gempty in Hget; discriminate.
-      - constructor; intros x v Hget; rewrite M.gempty in Hget; discriminate.
-      - intros x Hx; apply Hclosed in Hx; inv Hx. }
+    exists (M.empty _); split; [apply C.G_empty; exact Hclosed |].
     intros k; split; [| split].
     - constructor; intros x v Hget; rewrite M.gempty in Hget; discriminate.
     - constructor; intros x v Hget; rewrite M.gempty in Hget; discriminate.
@@ -148,10 +135,9 @@ Section Comp.
     AT.occurs_free e2 \subset AS.occurs_free e1.
   Proof.
     unfold trans_correct_top, Cross.
-    intros [e3 [HL [ce [HA [we [HW HR]]]]]].
+    intros [e3 [HL [e4 [HC HR]]]].
     eapply Included_trans; [apply (proj1 HR) |].
-    eapply Included_trans; [apply (proj1 HW) |].
-    eapply Included_trans; [apply (proj1 HA) | apply (proj1 HL)].
+    eapply Included_trans; [exact (C.trans_correct_top_subset _ _ HC) | apply (proj1 HL)].
   Qed.
 
 End Comp.
@@ -161,63 +147,53 @@ Section Adequacy.
   (* Adequacy *)
   Theorem adequacy e we :
     trans_correct_top e we ->
-    exists θ ω,
+    exists c,
         forall ρ1 ρ2,
-          G θ ω (AS.occurs_free e) ρ1 ρ2 ->
+          G c (AS.occurs_free e) ρ1 ρ2 ->
           forall j1 r1,
             AS.bstep_fuel ρ1 e j1 r1 ->
             exists j2 r2,
               AT.bstep_fuel true ρ2 we j2 r2 /\
-                R θ ω r1 r2.
+                R c r1 r2.
   Proof.
     unfold trans_correct_top, G, R, Cross.
-    intros [e3 [HL1 [e4 [Ha1 [e5 [Hw1 HR1]]]]]].
-    edestruct (Aw.adequacy2 e4 e5) as [θ [ω [cce [c1 [c2 [Hcolor [Hactx [Haesc [Hwctx [Hweb HAn]]]]]]]]]]; eauto.
+    intros [e3 [HL1 [e4 [HC1 HR1]]]].
+    destruct (C.adequacy e3 e4 HC1) as [c HC].
+    exists c.
 
-    exists θ, ω.
-
-    intros.
-    edestruct H as [ρ1' [HGL [ρ2' [HGAn [ρ3 [HGAw HGR]]]]]]; eauto.
+    intros ρ1 ρ2 [ρ1' [HGL [ρ2' [HGC HGR]]]] j1 r1 Hstep.
     edestruct (L.adequacy e e3) as [j1' [r1' [HLstep HRL]]]; eauto.
 
-    edestruct (An.adequacy e3 e4) with (ρ2 := ρ2') as [j2' [r2' [I2' [HAnstep HRAn]]]]; eauto.
-    intros.
-    eapply An.G_top_subset; eauto.
-    eapply L.trans_correct_top_subset; eauto.
+    (* the CFA component, on the free variables of the labeled program *)
+    assert (HGC' : C.G c (AL.occurs_free e3) ρ1' ρ2').
+    { eapply C.G_subset; [exact HGC |].
+      eapply L.trans_correct_top_subset; eauto. }
+    destruct (HC ρ1' ρ2' HGC' j1' r1' HLstep) as [j2' [r2' [HCstep HRC]]].
 
-    edestruct HAn with (ρ2 := ρ3) as [j3' [r3' [HAwstep HRAw]]]; eauto.
-    intros.
-    eapply Aw.G_top_subset; eauto.
-    eapply Included_trans.
-    eapply An.trans_correct_top_subset; eauto.
-    eapply L.trans_correct_top_subset; eauto.
+    (* the rewriting, on the free variables of the web-annotated program *)
+    edestruct (R.adequacy e4 we) with (ρ1 := ρ2') (ρ2 := ρ2) as [j3' [r3' [HRstep HRR]]]; eauto.
+    { intros k.
+      eapply R.G_top_subset; eauto.
+      eapply Included_trans.
+      - exact (C.trans_correct_top_subset _ _ HC1).
+      - eapply L.trans_correct_top_subset; eauto. }
 
-    edestruct (R.adequacy e5 we) with (ρ2 := ρ2) as [j4' [r4' [HRstep HRR]]]; eauto.
-    intros.
-    eapply R.G_top_subset; eauto.
-    eapply Included_trans.
-    eapply Aw.trans_correct_top_subset; eauto.
-    eapply Included_trans.
-    eapply An.trans_correct_top_subset; eauto.
-    eapply L.trans_correct_top_subset; eauto.
-
-    exists j4', r4'; split; eauto.
-    exists r1'; split; eauto.
+    exists j3', r3'; split; eauto.
   Qed.
 
   Theorem adequacy_closed e we :
     trans_correct_top e we ->
     AS.occurs_free e \subset (Empty_set _) ->
-    exists θ ω,
+    exists c,
         forall j1 r1,
           AS.bstep_fuel (M.empty _) e j1 r1 ->
           exists j2 r2,
             AT.bstep_fuel true (M.empty _) we j2 r2 /\
-              R θ ω r1 r2.
+              R c r1 r2.
   Proof.
     intros Htc Hclosed.
-    destruct (adequacy e we Htc) as [θ [ω Hrun]].
-    exists θ, ω.
+    destruct (adequacy e we Htc) as [c Hrun].
+    exists c.
 
     intros j1 r1 Hstep.
     eapply Hrun; [| exact Hstep].
@@ -230,9 +206,8 @@ Section BehaviorRefinement.
 
   (* Behavioral Refinement *)
   Definition val_ref := Cross L.val_ref
-                          (Cross An.val_ref
-                             (Cross Aw.val_ref
-                                R.val_ref)).
+                          (Cross C.val_ref
+                             R.val_ref).
 
   (* A list related by a composed relation is related through an
      intermediate list. *)
@@ -246,22 +221,14 @@ Section BehaviorRefinement.
     - exists (y :: ys); split; constructor; assumption.
   Qed.
 
-  (* An analysis result for the intermediate constructors, which carry no
-     information that the refinement looks at. *)
-  Definition empty_analysis_result : An.analysis_result :=
-    An.mk_analysis_result
-      (fun _ => Empty_set _) (fun _ => Empty_set _) (fun _ => Empty_set _)
-      (Empty_set _) (Empty_set _).
-
-  Lemma V_val_ref {θ ω v1 v2} :
-    V θ ω v1 v2 ->
+  Lemma V_val_ref {c v1 v2} :
+    V c v1 v2 ->
     val_ref v1 v2.
   Proof.
     unfold V, val_ref, Cross.
-    intros [v3 [HL [v4 [HA [v5 [HW HR]]]]]].
+    intros [v3 [HL [v4 [HC HR]]]].
     exists v3; split; [exact (L.V_val_ref HL) |].
-    exists v4; split; [exact (An.V_top_val_ref HA) |].
-    exists v5; split; [exact (Aw.V_top_val_ref HW) | exact (R.V_top_val_ref HR)].
+    exists v4; split; [exact (C.V_val_ref _ _ _ HC) | exact (R.V_top_val_ref HR)].
   Qed.
 
 End BehaviorRefinement.
@@ -281,25 +248,28 @@ Section Linking.
     unfold trans_correct_top, Cross.
     intros Hw Hfx Hf1 Hf2.
     intros HT1 HT2.
-    destruct HT1 as [e3 [HL1 [e4 [Ha1 [e5 [Hw1 HR1]]]]]].
-    destruct HT2 as [e3' [HL2 [e4' [Ha2 [e5' [Hw2 HR2]]]]]].
+    destruct HT1 as [e3 [HL1 [e4 [HC1 HR1]]]].
+    destruct HT2 as [e3' [HL2 [e4' [HC2 HR2]]]].
 
     pose proof (L.preserves_linking_top f x _ _ _ _ HL1 HL2) as HL.
     eexists; split; eauto.
 
     assert (Hf3 : ~ Ensembles.In var (AL.occurs_free e3) f) by (inv HL1; fcrush).
     assert (Hf3' : ~ Ensembles.In var (AL.occurs_free e3') f) by (inv HL2; fcrush).
-    pose proof Ha1 as Ha1'.
-    eapply (An.preserves_linking f x e3 e4 e3' e4') in Ha1'; eauto.
-    eexists; split; eauto.
+    pose proof (C.preserves_linking f x e3 e3' e4 e4' Hfx Hf3 Hf3' HC1 HC2) as HC.
+    eexists; split; [exact HC |].
 
-    pose proof Hw1 as Hw1'.
-    eapply (Aw.preserves_linking x e4 e5 e4' e5') in Hw1'; eauto.
-    eexists; split; eauto.
-
-    assert (Hf4 : ~ Ensembles.In var (R.Wa.occurs_free_top e5) f) by (inv Ha1; fcrush).
-    assert (Hf4' : ~ Ensembles.In var (R.Wa.occurs_free_top e5') f) by (inv Ha2; fcrush).
+    assert (Hf4 : ~ Ensembles.In var (R.Wa.occurs_free_top e4) f)
+      by (intros Hin; apply Hf3; exact (C.trans_correct_top_subset _ _ HC1 f Hin)).
+    assert (Hf4' : ~ Ensembles.In var (R.Wa.occurs_free_top e4') f)
+      by (intros Hin; apply Hf3'; exact (C.trans_correct_top_subset _ _ HC2 f Hin)).
     eapply R.preserves_linking; eauto.
   Qed.
 
 End Linking.
+
+End Pipeline.
+
+(* The pipeline for each analysis *)
+Module SimpleCFAPipeline := Pipeline SimpleCFAComp.CFA.
+Module kCFAPipeline := Pipeline kCFAComp.CFA.
