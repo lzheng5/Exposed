@@ -1368,3 +1368,895 @@ Section Compat.
   Admitted.
 
 End Compat.
+
+(* Top Level *)
+
+(* `ω` agrees with the coloring of `cce`: `we` has the same shape as `cce`,
+   and the unit wearing color `c` is annotated with the web map `ω c`. *)
+Inductive web_map_context_of (ω : web_map_context) : An.ccexp -> cexp -> Prop :=
+| Web_map_context_of_unit :
+  forall c A Rs e,
+    web_map_context_of ω (An.CCunit c A Rs e) (CEunit (ω c) e)
+
+| Web_map_context_of_link :
+  forall x cce1 cce2 we1 we2,
+    web_map_context_of ω cce1 we1 ->
+    web_map_context_of ω cce2 we2 ->
+    web_map_context_of ω (An.CClink x cce1 cce2) (CElink x we1 we2).
+
+Hint Constructors web_map_context_of : core.
+
+Lemma web_map_context_of_unit_inv {ω c A Rs e we} :
+  web_map_context_of ω (An.CCunit c A Rs e) we ->
+  we = CEunit (ω c) e.
+Proof. intros H; inv H; reflexivity. Qed.
+
+Lemma web_map_context_of_link_inv {ω x cce1 cce2 we} :
+  web_map_context_of ω (An.CClink x cce1 cce2) we ->
+  exists we1 we2,
+    we = CElink x we1 we2 /\
+    web_map_context_of ω cce1 we1 /\
+    web_map_context_of ω cce2 we2.
+Proof. intros H; inv H; eauto. Qed.
+
+(* The units of the analysis-level program `ce` and of its web-annotated
+   counterpart `we` are paired up, and each web map is valid for the analysis
+   result of its unit. *)
+Inductive web_map_valid_of : An.cexp -> cexp -> Prop :=
+| Web_map_valid_of_unit :
+  forall A Rs e W,
+    web_map_internal W A ->
+    web_map_exposed W A ->
+    web_map_valid_of (An.CEunit A Rs e) (CEunit W e)
+
+| Web_map_valid_of_link :
+  forall x ce1 ce2 we1 we2,
+    web_map_valid_of ce1 we1 ->
+    web_map_valid_of ce2 we2 ->
+    web_map_valid_of (An.CElink x ce1 ce2) (CElink x we1 we2).
+
+Hint Constructors web_map_valid_of : core.
+
+(* `web_map_context_of` only depends on `ω` at the colors of the units. *)
+Lemma web_map_context_of_ext {ω ω' cce we} :
+  web_map_context_of ω cce we ->
+  (forall c A, An.has_cunit cce c A -> ω c = ω' c) ->
+  web_map_context_of ω' cce we.
+Proof.
+  intros H.
+  induction H as [c A Rs e | x cce1 cce2 we1 we2 H1 IH1 H2 IH2]; intros Hag.
+  - rewrite (Hag c A (An.Has_cunit_unit A Rs c e)).
+    constructor.
+  - constructor.
+    + apply IH1; intros c A Hu; eapply Hag; eapply An.Has_cunit_link1; exact Hu.
+    + apply IH2; intros c A Hu; eapply Hag; apply An.Has_cunit_link2; exact Hu.
+Qed.
+
+(* A web map context agreeing with the coloring, falling back to the empty map
+   on colors that name no unit. *)
+Lemma web_map_context_exists {θ c1 ce c2 cce} :
+  An.coloring c1 ce c2 cce ->
+  An.analysis_context_of θ cce ->
+  forall we,
+    web_map_valid_of ce we ->
+    exists ω,
+      web_map_context_of ω cce we /\
+      valid_web_map_context ω θ.
+Proof.
+  intros Hcol.
+  induction Hcol as [c A Rs e | c1 c2 c3 x e1 e2 cce1 cce2 Hc1 IH1 Hc2 IH2];
+    intros Hθ we Hv.
+  - inversion Hv as [A' Rs' e' W Hok Hexp | ]; subst.
+    pose (ω := fun c' => if Nat.eqb c' c then W else (M.empty web)).
+    assert (Hωc : ω c = W) by (unfold ω; rewrite Nat.eqb_refl; reflexivity).
+    exists ω; split.
+    + rewrite <- Hωc; constructor.
+    + intros c'; unfold ω.
+      destruct (Nat.eqb c' c) eqn:Hc.
+      * apply Nat.eqb_eq in Hc; subst c'.
+        rewrite <- (Hθ c A (An.Has_cunit_unit A Rs c e)).
+        split; [exact Hok | exact Hexp].
+      * split; [apply web_map_internal_empty |].
+        intros l w Hget; rewrite M.gempty in Hget; discriminate.
+  - inversion Hv as [ | x' e1' e2' we1 we2 Hv1 Hv2 ]; subst.
+    destruct (IH1 (An.analysis_context_of_link1 Hθ) we1 Hv1) as [ω1 [Hof1 Hvalid1]].
+    destruct (IH2 (An.analysis_context_of_link2 Hθ) we2 Hv2) as [ω2 [Hof2 Hvalid2]].
+    pose (ω := fun c' => if Nat.ltb c' c2 then ω1 c' else ω2 c').
+    exists ω; split.
+    + constructor.
+      * eapply web_map_context_of_ext; [exact Hof1 |].
+        intros c A Hu.
+        destruct (An.coloring_range Hc1 c A Hu) as [Hlo Hhi].
+        assert (Hlt : Nat.ltb c c2 = true) by (apply Nat.ltb_lt; lia).
+        unfold ω; rewrite Hlt; reflexivity.
+      * eapply web_map_context_of_ext; [exact Hof2 |].
+        intros c A Hu.
+        destruct (An.coloring_range Hc2 c A Hu) as [Hlo Hhi].
+        assert (Hge : Nat.ltb c c2 = false) by (apply Nat.ltb_ge; lia).
+        unfold ω; rewrite Hge; reflexivity.
+    + intros c'; unfold ω.
+      destruct (Nat.ltb c' c2); [exact (Hvalid1 c') | exact (Hvalid2 c')].
+Qed.
+
+Section LRTop.
+
+  (* Cross-language Logical Relations *)
+
+  Variable θ : An.analysis_context.
+  Hypothesis θ_escape_ok : An.analysis_context_escape_ok θ.
+
+  Variable ω : web_map_context.
+  Hypothesis ω_valid : valid_web_map_context ω θ.
+
+  Definition E_top' (P : nat -> An.clval -> clval -> Prop) (i : nat) (ρ1 : An.cenv) (e1 : An.ccexp) (ρ2 : cenv) (e2 : cexp) : Prop :=
+    forall j1 r1 I1,
+      j1 <= i ->
+      An.cbstep_top_fuel ρ1 e1 j1 r1 I1 ->
+      exists j2 r2,
+        cbstep_top_fuel ρ2 e2 j2 r2 /\
+        R' P (i - j1) r1 r2.
+
+  (* Related values that cross the program boundary: the source value has
+     escaped, and the target value is exposed. *)
+  Definition V_top i v1 v2 := V θ ω i v1 v2 /\ An.cboundary v1 /\ to_exposed v2.
+
+  Definition R_top := R' V_top.
+  Definition E_top := E_top' V_top.
+
+  Lemma V_V_top i v1 v2 :
+    An.cboundary v1 ->
+    to_exposed v2 ->
+    (V θ ω i v1 v2 <-> V_top i v1 v2).
+  Proof. unfold V_top; tauto. Qed.
+
+  Lemma R_R_top :
+    forall i r1 r2,
+      An.cboundary_res r1 ->
+      to_exposed_cres r2 ->
+      (R θ ω i r1 r2 <-> R_top i r1 r2).
+  Proof.
+    unfold R, R_top, R'.
+    intros i r1 r2 Hb Hx.
+    destruct r1 as [| v1], r2 as [| v2]; try tauto.
+    cbn in Hb.
+    inv Hx.
+    unfold V_top; tauto.
+  Qed.
+
+  (* A unit runs in the empty call string `[]` and the empty abstract
+     environment, as in `An.cbstep_top_fuel`. *)
+  Lemma E_E_top A c Rs W i ρ1 ρ2 e :
+    E θ ω A c true [] (M.empty _) Rs W true i ρ1 ρ2 e ->
+    E_top i ρ1 (An.CCunit c A Rs e) ρ2 (CEunit W e).
+  Proof.
+    unfold E, E_top, E', E_top'.
+    intros.
+    inv H1.
+    edestruct H as [j2 [r2 [Hcbstep HR]]]; eauto.
+    exists j2, r2; split; eauto.
+    assert (Hb1 : An.cboundary_res r1) by (eapply An.cbstep_fuel_cboundary_res; eauto).
+    assert (Hb2 : to_exposed_cres r2) by (eapply cbstep_fuel_to_exposed_cres; eauto).
+    eapply R_R_top; eauto.
+  Qed.
+
+  Lemma E_top_E A c Rs W i ρ1 ρ2 e :
+    E_top i ρ1 (An.CCunit c A Rs e) ρ2 (CEunit W e) ->
+    E θ ω A c true [] (M.empty _) Rs W true i ρ1 ρ2 e.
+  Proof.
+    unfold E, E_top, E', E_top'.
+    intros.
+    edestruct H as [j2 [r2 [Hcbstep HR]]]; eauto.
+    exists j2, r2; split; eauto.
+    eapply cbstep_top_fuel_cbstep_fuel; eauto.
+    assert (Hb1 : An.cboundary_res r1) by (eapply An.cbstep_fuel_cboundary_res; eauto).
+    assert (Hb2 : to_exposed_cres r2) by (eapply cbstep_top_fuel_to_exposed_cres; eauto).
+    eapply R_R_top; eauto.
+  Qed.
+
+  (* Every value bound at the top level crosses the program boundary, so the
+     environment invariants of a unit are recovered in `G_top_G` from the unit
+     treating its imports as unknown. *)
+  Definition G_top i Γ1 ρ1 ρ2 :=
+    An.wf_cenv θ ρ1 /\
+      wf_cenv ρ2 /\
+      forall x,
+        (x \in Γ1) ->
+        exists v1 v2,
+          M.get x ρ1 = Some v1 /\
+            M.get x ρ2 = Some v2 /\
+            V_top i v1 v2.
+
+  (* The imports are bound in the empty abstract environment, i.e. at `(x, [])`. *)
+  Lemma G_top_G {i Γ1 ρ1 ρ2} :
+    G_top i Γ1 ρ1 ρ2 ->
+    forall c,
+      An.imports_unknown (θ c) Γ1 ->
+      G θ ω c i Γ1 (M.empty _) ρ1 ρ2.
+  Proof.
+    unfold G_top, G, An.imports_unknown.
+    intros [Hwf1 [Hwf2 HG]] c Htop.
+    split; [exact Hwf1 | split; [exact Hwf2 | split; [| split]]].
+    - intros x v Hx Hget.
+      destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 [_ [HB _]]]]]].
+      rewrite Hg1 in Hget; inv Hget.
+      apply An.cboundary_cescaped; exact HB.
+    - intros x v Hx Hget.
+      destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 [HV [HB _]]]]]].
+      rewrite Hg1 in Hget; inv Hget.
+      apply An.cboundary_cbinding;
+        [eapply V_wf_cval_l; eauto | exact HB | apply Htop; exact Hx].
+    - intros x Hx.
+      destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 [HV _]]]]].
+      exists v1, v2; auto.
+  Qed.
+
+  Lemma G_top_wf_env_l i Γ1 ρ1 ρ2 :
+    G_top i Γ1 ρ1 ρ2 ->
+    An.wf_cenv θ ρ1.
+  Proof. unfold G_top. intros; tauto. Qed.
+
+  Lemma G_top_wf_cenv_r i Γ1 ρ1 ρ2 :
+    G_top i Γ1 ρ1 ρ2 ->
+    wf_cenv ρ2.
+  Proof. unfold G_top. intros; tauto. Qed.
+
+  Lemma G_top_subset i Γ1 ρ1 Γ2 ρ2 :
+    G_top i Γ1 ρ1 ρ2 ->
+    Γ2 \subset Γ1 ->
+    G_top i Γ2 ρ1 ρ2.
+  Proof.
+    unfold G_top.
+    intros [Hwf1 [Hwf2 HG]] Hsub.
+    split; [exact Hwf1 | split; [exact Hwf2 |]].
+    intros x Hx; apply HG; apply Hsub; exact Hx.
+  Qed.
+
+  (* Top-level Monotonicity Lemmas *)
+  Lemma V_top_mono i :
+    forall {j v1 v2},
+      V_top i v1 v2 ->
+      j <= i ->
+      V_top j v1 v2.
+  Proof.
+    intros j v1 v2 [HV [HB Hx]] Hj.
+    split; [eapply V_mono; eauto | split; assumption].
+  Qed.
+
+  Lemma V_top_mono_Forall {vs1 vs2} i j :
+    Forall2 (V_top i) vs1 vs2 ->
+    j <= i ->
+    Forall2 (V_top j) vs1 vs2.
+  Proof.
+    intros H.
+    revert j.
+    induction H; simpl; intros; auto.
+    constructor; eauto.
+    eapply V_top_mono; eauto.
+  Qed.
+
+  Lemma R_top_mono {r1 r2} i j :
+    R_top i r1 r2 ->
+    j <= i ->
+    R_top j r1 r2.
+  Proof.
+    unfold R.
+    intros.
+    destruct r1; auto.
+    destruct r2; auto.
+    eapply V_top_mono; eauto.
+  Qed.
+
+  Lemma E_top_mono {ρ1 ρ2 e1 e2} i j:
+    E_top i ρ1 e1 ρ2 e2 ->
+    j <= i ->
+    E_top j ρ1 e1 ρ2 e2.
+  Proof.
+    unfold E_top, E_top'.
+    intros.
+    destruct (H j1 r1 I1) as [j2 [r2 [Hr2 HR]]]; auto; try lia.
+    exists j2, r2; split; eauto.
+    apply R_top_mono with (i - j1); try lia; auto.
+  Qed.
+
+  Lemma G_top_mono {Γ1 ρ1 ρ2} i j:
+    G_top i Γ1 ρ1 ρ2 ->
+    j <= i ->
+    G_top j Γ1 ρ1 ρ2.
+  Proof.
+    unfold G_top.
+    intros [Hwf1 [Hwf2 HG]] Hj.
+    split; [exact Hwf1 | split; [exact Hwf2 |]].
+    intros x Hx.
+    destruct (HG x Hx) as [v1 [v2 [Hg1 [Hg2 HV]]]].
+    exists v1, v2.
+    split; [exact Hg1 | split; [exact Hg2 | eapply V_top_mono; eauto]].
+  Qed.
+
+End LRTop.
+
+Section Top.
+  (* Top Level Relation and Theorem *)
+
+  Definition trans_correct_top ce we :=
+    (occurs_free_top we) \subset (An.occurs_free_top ce) /\
+      (* each web map is valid for the analysis result of its unit *)
+      web_map_valid_of ce we /\
+      (forall A, An.has_unit ce A -> An.escapes_ok A) /\
+      forall θ ω cce c1 c2,
+        An.coloring c1 ce c2 cce ->
+        An.analysis_context_of θ cce ->
+        An.analysis_context_escape_ok θ ->
+        web_map_context_of ω cce we ->
+        valid_web_map_context ω θ ->
+        forall i ρ1 ρ2,
+          G_top θ ω i (An.occurs_free_top ce) ρ1 ρ2 ->
+          E_top θ ω i ρ1 cce ρ2 we.
+
+  Lemma trans_correct_top_subset ce we :
+    trans_correct_top ce we ->
+    (occurs_free_top we) \subset (An.occurs_free_top ce).
+  Proof. unfold trans_correct_top. fcrush. Qed.
+
+  Theorem top A e Rs W:
+    An.escapes_ok A ->
+    web_map_internal W A ->
+    web_map_exposed W A ->
+    has_label e \subset Dom_map W ->
+    web_map_kinded W e ->
+    Rs \subset An.ai_esc A ->
+    An.imports_unknown A (occurs_free e) ->
+    trans_correct_top (An.CEunit A Rs e) (CEunit W e).
+  Proof.
+    unfold trans_correct_top, An.imports_unknown.
+    intros HescA Hok Hexp Hsub Hkind Hesc Himp; intros.
+    split; [| split; [| split]]; intros.
+
+    eapply Included_trans.
+    eapply occurs_free_top_cexp; eauto.
+    eapply An.occurs_free_top_cexp; eauto.
+
+    { (* the only web map is `W` *)
+      constructor; assumption. }
+
+    { (* the only unit is `A` *)
+      inv H; exact HescA. }
+
+    inv H.
+    assert (Hwa : well_annotated A c1 W (occurs_free e) e).
+    {
+      eapply fundamental_property; eauto.
+      eapply web_map_well_scoped_intro; [exact Hsub | exact Hkind | apply Included_refl].
+    }
+
+    eapply E_E_top; eauto.
+    unfold well_annotated in Hwa.
+    eapply Hwa; eauto.
+
+    - unfold An.analysis_context_of in *.
+      symmetry.
+      eapply H0; eauto.
+    - pose proof (web_map_context_of_unit_inv H2) as Hinv.
+      fcrush.
+    - unfold aexposed_avals.
+      intros.
+      eapply AExp_esc; eauto.
+    - eapply (G_top_G θ ω).
+      + eapply G_top_subset; eauto.
+        eapply An.occurs_free_top_cexp; eauto.
+      + intros y Hy.
+        rewrite <- (H0 c1 A (An.Has_cunit_unit A Rs c1 e)).
+        apply Himp; exact Hy.
+  Qed.
+
+End Top.
+
+Section Adequacy.
+
+  (* Note that adequacy applies for the colored semantics and objects. *)
+
+  Theorem adequacy ce we :
+    trans_correct_top ce we ->
+    forall θ ω cce c1 c2,
+      An.coloring c1 ce c2 cce ->
+      An.analysis_context_of θ cce ->
+      An.analysis_context_escape_ok θ ->
+      web_map_context_of ω cce we ->
+      valid_web_map_context ω θ ->
+      forall ρ1 ρ2,
+        (forall k, G_top θ ω k (An.occurs_free_top ce) ρ1 ρ2) ->
+        forall j1 r1 I1,
+          An.cbstep_top_fuel ρ1 cce j1 r1 I1 ->
+          exists j2 r2,
+            cbstep_top_fuel ρ2 we j2 r2 /\
+              (forall k, R_top θ ω k r1 r2).
+  Proof.
+    intros [HS [Hvalid [Hunits HT]]] θ ω cce c1 c2 Hcol Hθ Hesc Hωof Hω ρ1 ρ2 HG j1 r1 I1 Hstep.
+
+    (* the run of the target, from the relation at index `j1` *)
+    assert (HE : E_top θ ω j1 ρ1 cce ρ2 we) by (eapply HT; eauto).
+    destruct (HE j1 r1 I1 ltac:(lia) Hstep) as [j2 [r2 [Hstep2 HR]]].
+    exists j2, r2; split; [exact Hstep2 |].
+
+    (* the results are related at every index `k`, from the relation at
+       index `j1 + k` and the determinism of the target *)
+    intros k.
+    assert (HE' : E_top θ ω (j1 + k) ρ1 cce ρ2 we) by (eapply HT; eauto).
+    destruct (HE' j1 r1 I1 ltac:(lia) Hstep) as [j2' [r2' [Hstep2' HR']]].
+    unfold R_top.
+    destruct r1 as [| v1], r2 as [| v2], r2' as [| v2'];
+      cbn in HR, HR' |- *; try contradiction; auto.
+    replace (j1 + k - j1) with k in HR' by lia.
+    rewrite (proj1 (cbstep_top_fuel_deterministic v2 v2' Hstep2 Hstep2')).
+    exact HR'.
+  Qed.
+
+  Theorem adequacy_closed ce we :
+    trans_correct_top ce we ->
+    An.occurs_free_top ce \subset (Empty_set _) ->
+    forall θ ω cce c1 c2,
+      An.coloring c1 ce c2 cce ->
+      An.analysis_context_of θ cce ->
+      An.analysis_context_escape_ok θ ->
+      web_map_context_of ω cce we ->
+      valid_web_map_context ω θ ->
+      forall j1 r1 I1,
+        An.cbstep_top_fuel (M.empty _) cce j1 r1 I1 ->
+        exists j2 r2,
+          cbstep_top_fuel (M.empty _) we j2 r2 /\
+            (forall k, R_top θ ω k r1 r2).
+  Proof.
+    intros Htc Hclosed θ ω cce c1 c2 Hcol Hθ Hesc Hωof Hω j1 r1 I1 Hstep.
+    eapply adequacy; eauto.
+
+    (* the empty environments are related at every index *)
+    intros k.
+    split; [| split].
+    - constructor.
+      intros x v Hget; rewrite M.gempty in Hget; discriminate.
+    - constructor.
+      intros x v Hget; rewrite M.gempty in Hget; discriminate.
+    - intros x Hx; apply Hclosed in Hx; inv Hx.
+  Qed.
+
+  (* Adequacy from the colorless relations: the coloring, `θ` and `ω` are
+     produced rather than assumed. *)
+  Theorem adequacy2 ce we :
+    trans_correct_top ce we ->
+
+    exists θ ω cce c1 c2,
+      An.coloring c1 ce c2 cce /\
+      An.analysis_context_of θ cce /\
+      An.analysis_context_escape_ok θ /\
+      web_map_context_of ω cce we /\
+      valid_web_map_context ω θ /\
+      forall ρ1 ρ2,
+        (forall k, G_top θ ω k (An.occurs_free_top ce) ρ1 ρ2) ->
+        forall j1 r1 I1,
+          An.cbstep_top_fuel ρ1 cce j1 r1 I1 ->
+          exists j2 r2,
+            cbstep_top_fuel ρ2 we j2 r2 /\
+              (forall k, R_top θ ω k r1 r2).
+  Proof.
+    intros Htc.
+    pose proof (proj1 (proj2 Htc)) as Hvalid.
+    pose proof (proj1 (proj2 (proj2 Htc))) as Hunits.
+
+    (* color `ce`, and pick contexts agreeing with the coloring *)
+    destruct (An.coloring_exists 0 ce) as [c2 [cce Hcol]].
+    destruct (An.cexp_has_unit ce) as [d Hd].
+    destruct (An.coloring_context Hcol d (Hunits d Hd) Hunits) as [θ [Hθ Hesc]].
+    destruct (web_map_context_exists Hcol Hθ we Hvalid) as [ω [Hωof Hω]].
+    exists θ, ω, cce, 0, c2.
+    split; [exact Hcol |].
+    split; [exact Hθ |].
+    split; [exact Hesc |].
+    split; [exact Hωof |].
+    split; [exact Hω |].
+
+    intros ρ1 ρ2 HG j1 r1 I1 Hstep.
+    exact (adequacy ce we Htc θ ω cce 0 c2 Hcol Hθ Hesc Hωof Hω ρ1 ρ2 HG j1 r1 I1 Hstep).
+  Qed.
+
+  Theorem adequacy_closed2 ce we :
+    trans_correct_top ce we ->
+    An.occurs_free_top ce \subset (Empty_set _) ->
+
+    exists θ ω cce c1 c2,
+      An.coloring c1 ce c2 cce /\
+      An.analysis_context_of θ cce /\
+      An.analysis_context_escape_ok θ /\
+      web_map_context_of ω cce we /\
+      valid_web_map_context ω θ /\
+      forall j1 r1 I1,
+        An.cbstep_top_fuel (M.empty _) cce j1 r1 I1 ->
+        exists j2 r2,
+          cbstep_top_fuel (M.empty _) we j2 r2 /\
+            (forall k, R_top θ ω k r1 r2).
+  Proof.
+    intros Htc Hclosed.
+    destruct (adequacy2 ce we Htc)
+      as [θ [ω [cce [c1 [c2 [Hcol [Hθ [Hesc [Hωof [Hω Hrun]]]]]]]]]].
+    exists θ, ω, cce, c1, c2.
+    split; [exact Hcol |].
+    split; [exact Hθ |].
+    split; [exact Hesc |].
+    split; [exact Hωof |].
+    split; [exact Hω |].
+
+    intros j1 r1 I1 Hstep.
+    eapply Hrun; [| exact Hstep].
+
+    (* the empty environments are related at every index *)
+    intros k.
+    split; [| split].
+    - constructor.
+      intros x v Hget; rewrite M.gempty in Hget; discriminate.
+    - constructor.
+      intros x v Hget; rewrite M.gempty in Hget; discriminate.
+    - intros x Hx; apply Hclosed in Hx; inv Hx.
+  Qed.
+
+End Adequacy.
+
+Section BehaviorRefinement.
+
+  (* Behavioral Refinement *)
+  Inductive val_ref : An.clval -> clval -> Prop :=
+  | Ref_TAG :
+    forall A c l v1 W v2,
+      val_ref' v1 v2 ->
+      val_ref (An.CTag A c l v1) (CTag W l v2)
+
+  with val_ref' : An.cval -> cval -> Prop :=
+  | Ref_Vfun :
+    forall f β ρ1 xs e ρ2,
+      val_ref' (An.CVfun f β ρ1 xs e) (CVfun f ρ2 xs e)
+
+  | Ref_Vconstr_nil :
+    forall t,
+      val_ref' (An.CVconstr t []) (CVconstr t [])
+
+  | Ref_Vconstr_cons :
+    forall t v1 v2 vs1 vs2,
+      val_ref v1 v2 ->
+      val_ref' (An.CVconstr t vs1) (CVconstr t vs2) ->
+      val_ref' (An.CVconstr t (v1 :: vs1)) (CVconstr t (v2 :: vs2)).
+
+  Hint Constructors val_ref : core.
+  Hint Constructors val_ref' : core.
+
+  Scheme val_ref_mut := Induction for val_ref Sort Prop
+  with val_ref'_mut := Induction for val_ref' Sort Prop.
+
+  Lemma val_ref_Vconstr A c l W t vs1 vs2 :
+    Forall2 val_ref vs1 vs2 ->
+    val_ref (An.CTag A c l (An.CVconstr t vs1)) (CTag W l (CVconstr t vs2)).
+  Proof.
+    intros Hvs.
+    apply Ref_TAG.
+    induction Hvs as [| v1 v2 vs1' vs2' Hv Hvs' IHvs'].
+    - apply Ref_Vconstr_nil.
+    - apply Ref_Vconstr_cons; assumption.
+  Qed.
+
+  (* Related values agree on their shape: labels, code, and constructor tags. *)
+  Lemma V_val_ref_aux {θ ω v1} :
+    An.wf_cval θ v1 ->
+    forall v2, (forall i, V θ ω i v1 v2) -> val_ref v1 v2.
+  Proof.
+    intros Hwf.
+    induction Hwf as [A c l v HA Hv IHv
+                     | f β ρ xs e Hρ IHρ
+                     | t
+                     | t v vs Hv IHv Hvs IHvs
+                     | ρ Hget IHget]
+      using An.wf_cval_mut
+      with (P0 := fun w _ =>
+                    forall t vs1,
+                      w = An.CVconstr t vs1 ->
+                      forall vs2,
+                        (forall i, Forall2 (V θ ω i) vs1 vs2) ->
+                        Forall2 val_ref vs1 vs2)
+           (P1 := fun _ _ => True).
+    - (* WF_TAG *)
+      intros v2 HV.
+      destruct v2 as [W2 l2 w2].
+      pose proof (HV 0) as HV0; simpl in HV0.
+      destruct HV0 as [_ [_ [<- [_ [w [_ HV0]]]]]].
+      destruct v as [f1 β1 ρ1 xs1 e1 | t1 vs1];
+        destruct w2 as [f2 ρ2 xs2 e2 | t2 vs2];
+        simpl in HV0; try contradiction.
+      + destruct HV0 as [_ [<- [<- [<- _]]]].
+        apply Ref_TAG; apply Ref_Vfun.
+      + destruct HV0 as [_ [<- _]].
+        apply val_ref_Vconstr.
+        apply (IHv t1 vs1 eq_refl).
+        intros i.
+        destruct (V_Vconstr_inv θ ω (HV (S i))) as [w' [vs2' [Heq [_ [_ HVs]]]]].
+        unfold CTag in Heq; inversion Heq; subst.
+        exact HVs.
+    - (* WF_CVfun *)
+      intros t vs1 Heq; discriminate Heq.
+    - (* WF_CVconstr_nil *)
+      intros t' vs1 Heq vs2 HVs.
+      injection Heq as <- <-.
+      destruct vs2 as [| v2 vs2']; [constructor |].
+      specialize (HVs 0); fcrush.
+    - (* WF_CVconstr *)
+      intros t' vs1 Heq vs2 HVs.
+      injection Heq as <- <-.
+      destruct vs2 as [| v2 vs2'].
+      + specialize (HVs 0); fcrush.
+      + constructor.
+        * apply IHv; intros i.
+          pose proof (HVs i) as HVi; inversion HVi; assumption.
+        * apply (IHvs t vs eq_refl); intros i.
+          pose proof (HVs i) as HVi; inversion HVi; assumption.
+    - (* WF_cenv *)
+      exact I.
+  Qed.
+
+  Theorem V_val_ref {θ ω v1 v2} :
+    (forall i, V θ ω i v1 v2) ->
+    val_ref v1 v2.
+  Proof.
+    intros H.
+    eapply V_val_ref_aux; [eapply V_wf_cval_l; exact (H 0) | exact H].
+  Qed.
+
+  Theorem V_top_val_ref {θ ω v1 v2} :
+    (forall i, V_top θ ω i v1 v2) ->
+    val_ref v1 v2.
+  Proof.
+    intros H.
+    apply (@V_val_ref θ ω).
+    intros i; exact (proj1 (H i)).
+  Qed.
+
+End BehaviorRefinement.
+
+Section Linking.
+
+  (* Inversion of the source top-level semantics of a link *)
+  Lemma An_cbstep_top_fuel_link_inv {ρ x cce1 cce2 j r I} :
+    An.cbstep_top_fuel ρ (An.CClink x cce1 cce2) j r I ->
+    (r = An.COOT /\ j = 0) \/
+      (exists i1 I1,
+          j = S (S i1) /\ r = An.COOT /\ An.cbstep_top_fuel ρ cce1 i1 An.COOT I1) \/
+      (exists i1 i2 v I1 I2,
+          j = S (S (i1 + i2)) /\
+            An.cbstep_top_fuel ρ cce1 i1 (An.CRes v) I1 /\
+            An.cbstep_top_fuel (M.set x v ρ) cce2 i2 r I2).
+  Proof.
+    intros H.
+    inv H; [left; auto | right].
+    match goal with [Hl : An.cbstep_top _ _ _ _ _ |- _] => inv Hl end.
+    - right; do 5 eexists; split; [reflexivity | split; eassumption].
+    - left; do 2 eexists; split; [reflexivity | split; [reflexivity | eassumption]].
+  Qed.
+
+  (* The environment relation for the second component: the result of the
+     first component, which crosses the boundary, is bound to `x`. *)
+  Lemma G_top_link θ ω i j x e1 e2 ρ1 ρ2 v1 v2 :
+    valid_web_map_context ω θ ->
+    j <= i ->
+    G_top θ ω i (An.occurs_free_top (An.clink x e1 e2)) ρ1 ρ2 ->
+    V_top θ ω j v1 v2 ->
+    G_top θ ω j (An.occurs_free_top e2) (M.set x v1 ρ1) (M.set x v2 ρ2).
+  Proof.
+    intros Hω Hj [Hwf1 [Hwf2 HG]] HV.
+    assert (Hwfv1 : An.wf_cval θ v1)
+      by (destruct HV as [HV _]; eapply V_wf_cval_l; eauto).
+    assert (Hwfv2 : wf_cval v2)
+      by (destruct HV as [HV _]; eapply V_wf_cval_r; eauto).
+    refine (conj _ (conj _ _)).
+    - apply An.wf_cenv_set; [exact Hwf1 | exact Hwfv1].
+    - apply wf_cenv_set; [exact Hwf2 | exact Hwfv2].
+    - intros y Hy.
+      destruct (M.elt_eq x y) as [Hxy | Hxy].
+      + subst y.
+        exists v1, v2.
+        rewrite !M.gss.
+        exact (conj eq_refl (conj eq_refl HV)).
+      + destruct (HG y (An.Free_clink2 x y e1 e2 Hxy Hy)) as [w1 [w2 [Hget1 [Hget2 HVw]]]].
+        exists w1, w2.
+        rewrite !M.gso by (intros Heq; subst y; contradiction).
+        split; [exact Hget1 | split; [exact Hget2 | eapply V_top_mono; eauto]].
+  Qed.
+
+  Theorem preserves_linking x e1 e1' e2 e2' :
+    trans_correct_top e1 e1' ->
+    trans_correct_top e2 e2' ->
+    trans_correct_top (An.clink x e1 e2) (clink x e1' e2').
+  Proof.
+    intros [Hfree1 [Hvalid1 [Hunits1 He1]]] [Hfree2 [Hvalid2 [Hunits2 He2]]].
+    split; [| split; [| split]].
+    - intros y Hy.
+      unfold Ensembles.In, clink in Hy.
+      inv Hy.
+      + apply An.Free_clink1; apply Hfree1; assumption.
+      + apply An.Free_clink2; [assumption | apply Hfree2; assumption].
+    - (* the web maps of a link are those of its components *)
+      constructor; assumption.
+    - (* the units of a link are those of its components *)
+      intros A Hu.
+      unfold An.clink in Hu.
+      inv Hu; [apply Hunits1 | apply Hunits2]; assumption.
+    - intros θ ω cce c1 c3 Hcol Hθ Hesc_ok Hωof Hω i ρ1 ρ2 HG.
+      destruct (An.coloring_link_inv Hcol) as [c2 [cce1 [cce2 [Heq [Hcol1 Hcol2]]]]].
+      subst cce.
+      destruct (web_map_context_of_link_inv Hωof) as [we1 [we2 [Heqwe [Hω1 Hω2]]]].
+      unfold clink in Heqwe; inv Heqwe.
+      pose proof (An.analysis_context_of_link1 Hθ) as Hθ1.
+      pose proof (An.analysis_context_of_link2 Hθ) as Hθ2.
+      (* the first component runs in the same environment *)
+      assert (HG1 : G_top θ ω i (An.occurs_free_top e1) ρ1 ρ2).
+      { eapply G_top_subset; [exact HG |].
+        intros y Hy; apply An.Free_clink1; exact Hy. }
+      pose proof (He1 θ ω cce1 c1 c2 Hcol1 Hθ1 Hesc_ok Hω1 Hω i ρ1 ρ2 HG1) as HE1.
+      unfold E_top, E_top'.
+      intros j1 r1 I1 Hj1 Hstep.
+      destruct (An_cbstep_top_fuel_link_inv Hstep)
+        as [[-> ->] | [[k1 [J1 [-> [-> Hs1]]]] | [k1 [k2 [u [J1 [J2 [-> [Hs1 Hs2]]]]]]]]].
+      + (* out of time: so is the linked program, right away *)
+        exists 0, COOT.
+        split; [apply CbstepTF_link_OOT | exact I].
+      + (* the first component runs out of time *)
+        destruct (HE1 k1 An.COOT J1 ltac:(lia) Hs1) as [j2 [r2 [Hc1 HR1]]].
+        destruct r2 as [| v2]; [| destruct HR1].
+        exists (S (S j2)), COOT.
+        split; [| exact I].
+        apply CbstepTF_link_Step; apply CbstepT_link_OOT; exact Hc1.
+      + (* run the first component *)
+        destruct (HE1 k1 (An.CRes u) J1 ltac:(lia) Hs1) as [j2 [r2 [Hc1 HR1]]].
+        destruct r2 as [| v2]; [destruct HR1 |].
+        (* run the second component with its result bound to `x` *)
+        pose proof (G_top_link θ ω i (i - k1) x e1 e2 ρ1 ρ2 u v2 Hω ltac:(lia) HG HR1) as HG2.
+        pose proof (He2 θ ω cce2 c2 c3 Hcol2 Hθ2 Hesc_ok Hω2 Hω (i - k1) _ _ HG2) as HE2.
+        destruct (HE2 k2 r1 J2 ltac:(lia) Hs2) as [j3 [r3 [Hc2 HR2]]].
+        destruct v2 as [W' l' w'].
+        exists (S (S (j2 + j3))), r3.
+        split.
+        * apply CbstepTF_link_Step.
+          eapply CbstepT_link_Res; [exact Hc1 | exact Hc2].
+        * eapply R_top_mono; eauto; lia.
+  Qed.
+
+End Linking.
+
+End WebAssign.
+
+(* --------------------------------------------------------------- *)
+(* Web Strategies                                                  *)
+(* --------------------------------------------------------------- *)
+
+(* 1. One internal web and one exposed web *)
+Module SimpleStrategy <: WEB_STRATEGY.
+
+  Parameter w_int : web.
+  Parameter w_int_internal : ~ (w_int \in Exposed).
+
+  Parameter w_ext : web.
+  Parameter w_ext_exposed : w_ext \in Exposed.
+
+  Definition web_map_internal (W : web_map) (A : An.analysis_result) : Prop :=
+    forall l w,
+      W ! l = Some w ->
+      (~ w \in Exposed) ->
+      w = w_int.
+
+  (* both ends are internal, as `aexposed` is closed under interactions, hence
+     both are `w_int` *)
+  Lemma web_map_internal_interact_eq :
+    forall W A l1 l2 w1 w2,
+      web_map_internal W A ->
+      web_map_exposed W A ->
+      ((l1, l2) \in An.ai_int A) ->
+      W ! l1 = Some w1 ->
+      W ! l2 = Some w2 ->
+      ~ (w1 \in Exposed) ->
+      w1 = w2.
+  Proof.
+    intros W A l1 l2 w1 w2 Hok Hexp Hint Hw1 Hw2 Hn1.
+    assert (Hl1 : ~ (l1 \in aexposed A))
+      by (intros Hl; apply Hn1; exact (proj2 (Hexp _ _ Hw1) Hl)).
+    assert (Hl2 : ~ (l2 \in aexposed A))
+      by (intros Hl; apply Hl1; eapply AExp_int_r; [exact Hint | exact Hl]).
+    assert (Hn2 : ~ (w2 \in Exposed))
+      by (intros Hw; apply Hl2; exact (proj1 (Hexp _ _ Hw2) Hw)).
+    hfcrush unfold: web_map_internal, label, PTree.elt.
+  Qed.
+
+  Lemma web_map_internal_empty : forall A, web_map_internal (M.empty web) A.
+  Proof. intros A l w Hget. rewrite M.gempty in Hget. discriminate. Qed.
+
+  Definition w_fun_ext (n : nat) : web := w_ext.
+  Definition w_con_ext : web := w_ext.
+
+End SimpleStrategy.
+
+(* Internal webs by equivalence classes: the two internal ends of every
+   predicted interaction share a web.  A web map built from the classes of
+   the (internal) interactions satisfies it; nothing more is needed. *)
+Definition internal_web_map_respects_int (W : web_map) (A : An.analysis_result) : Prop :=
+  forall l1 l2 w1 w2,
+    ((l1, l2) \in An.ai_int A) ->
+    W ! l1 = Some w1 ->
+    W ! l2 = Some w2 ->
+    ~ (w1 \in Exposed) ->
+    w1 = w2.
+
+(* 2. Internal webs by equivalence classes, one exposed web *)
+Module EquivStrategy <: WEB_STRATEGY.
+
+  Parameter w_ext : web.
+  Parameter w_ext_exposed : w_ext \in Exposed.
+
+  Definition web_map_internal := internal_web_map_respects_int.
+
+  Lemma web_map_internal_interact_eq :
+    forall W A l1 l2 w1 w2,
+      web_map_internal W A ->
+      web_map_exposed W A ->
+      ((l1, l2) \in An.ai_int A) ->
+      W ! l1 = Some w1 ->
+      W ! l2 = Some w2 ->
+      ~ (w1 \in Exposed) ->
+      w1 = w2.
+  Proof. intros W A l1 l2 w1 w2 Hok _; exact (Hok l1 l2 w1 w2). Qed.
+
+  Lemma web_map_internal_empty : forall A, web_map_internal (M.empty web) A.
+  Proof. intros A l1 l2 w1 w2 _ Hget; rewrite M.gempty in Hget; discriminate. Qed.
+
+  Definition w_fun_ext (n : nat) : web := w_ext.
+  Definition w_con_ext : web := w_ext.
+
+End EquivStrategy.
+
+(* 3. Internal webs by equivalence classes, exposed webs by kind: one per
+   closure arity, and one for constructors.
+
+   Only the internal webs depend on `ai_int`.  The analysis is untyped, and
+   `acheck` only bounds `ai_int` from below, so `ai_int` may contain edges
+   that never happen, e.g. from a constructor to a call site, or from a
+   closure to a call site of another arity.  Requiring every predicted edge
+   to join equal webs would then force `w_con_ext = w_fun_ext n`, or
+   `w_fun_ext n = w_fun_ext m`, at an edge whose ends are both exposed.
+
+   This is why `web_map_internal_interact_eq` only constrains ends that are
+   not exposed (merging internal webs across kinds is harmless), while the
+   exposed web of a label is fixed by its own syntactic kind
+   (`web_map_kinded`).  Two exposed webs are only ever equated by
+   `web_map_edge_eq`, and only at an interaction that actually happens, which
+   the checking semantics makes kind-uniform: a call meets a closure of its
+   own arity (`set_lists` succeeds), and a projection or case meets a
+   constructor.  A dead edge is never collected, so it never constrains the
+   exposed webs.  The exposed webs need not be distinct either: sharing an
+   id is sound, since webs are only compared at actual interactions. *)
+Module EquivArityStrategy <: WEB_STRATEGY.
+
+  Definition web_map_internal := internal_web_map_respects_int.
+
+  Lemma web_map_internal_interact_eq :
+    forall W A l1 l2 w1 w2,
+      web_map_internal W A ->
+      web_map_exposed W A ->
+      ((l1, l2) \in An.ai_int A) ->
+      W ! l1 = Some w1 ->
+      W ! l2 = Some w2 ->
+      ~ (w1 \in Exposed) ->
+      w1 = w2.
+  Proof. intros W A l1 l2 w1 w2 Hok _; exact (Hok l1 l2 w1 w2). Qed.
+
+  Lemma web_map_internal_empty : forall A, web_map_internal (M.empty web) A.
+  Proof. intros A l1 l2 w1 w2 _ Hget; rewrite M.gempty in Hget; discriminate. Qed.
+
+  Parameter w_fun_ext : nat -> web.
+  Parameter w_con_ext : web.
+
+End EquivArityStrategy.
+
+(* TODO: generalize Comp to talk about any WEB_STRATEGY *)
+(* The simple strategy is the default instance; the others are obtained with,
+   e.g., `Module EquivWebAssign := WebAssign EquivStrategy.` *)
+Include WebAssign SimpleStrategy.
