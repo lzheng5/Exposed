@@ -8,6 +8,8 @@ From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util RelComp.
 From LambdaANF Require Import ANF Comp.
+From SemAnnotate Require Import CFAComp.
+From SemAnnotate Require SimpleCFAComp kCFAComp.
 From Comp Require Import SemComp.
 From LambdaWeb Require Import UniqueExposed ANF Comp.
 From Erase Require Import Erase Comp.
@@ -32,45 +34,49 @@ Module A1 := LambdaWeb.ANF.
 Module C0 := LambdaANF.Comp.
 Module C1 := LambdaWeb.Comp.
 
-Module C := SemComp.
 Module EC := Erase.Comp.
+
+(* The pipeline, parameterized by its CFA component (see `SemAnnotate.CFAComp`). *)
+Module Pipeline (CC : CFA_COMP).
+
+Module C := SemComp.Pipeline CC.
 
 Section Comp_n.
 
   Definition Top_n n m p := Cross (Cross (C.Top_n n m) Erase.trans_correct_top) (C0.Top_n p).
 
-  (* The relations are parameterized by the analysis context `θ` and the web map
-     context `ω` of the semantic analysis component. *)
-  Definition V_n θ ω n m p :=
-    Cross (Cross (C.V_n θ ω n m) (fun v1 v2 => forall k, Erase.V k v1 v2)) (C0.V_n p).
+  (* The relations are parameterized by the context `c` of the CFA component
+     (its analysis context and web map context). *)
+  Definition V_n c n m p :=
+    Cross (Cross (C.V_n c n m) (fun v1 v2 => forall k, Erase.V k v1 v2)) (C0.V_n p).
 
-  Definition R_n θ ω n m p :=
-    Cross (Cross (C.R_n θ ω n m) (fun v1 v2 => forall k, Erase.R k v1 v2)) (C0.R_n p).
+  Definition R_n c n m p :=
+    Cross (Cross (C.R_n c n m) (fun v1 v2 => forall k, Erase.R k v1 v2)) (C0.R_n p).
 
-  Definition G_n θ ω n m p Γ1 :=
-    Cross (Cross (C.G_n θ ω n m Γ1) (fun ρ1 ρ2 => forall k, Erase.G_top k Γ1 ρ1 ρ2)) (C0.G_n p Γ1).
+  Definition G_n c n m p Γ1 :=
+    Cross (Cross (C.G_n c n m Γ1) (fun ρ1 ρ2 => forall k, Erase.G_top k Γ1 ρ1 ρ2)) (C0.G_n p Γ1).
 
-  Lemma R_n_V_n θ ω n m p v1 v2:
-    R_n θ ω n m p (A0.Res v1) (A0.Res v2) ->
-    V_n θ ω n m p v1 v2.
+  Lemma R_n_V_n c n m p v1 v2:
+    R_n c n m p (A0.Res v1) (A0.Res v2) ->
+    V_n c n m p v1 v2.
   Proof.
     unfold R_n, V_n, Cross.
     intros [r2' [[r1' [HC HA]] HC1]].
-    destruct (C.R_n_Res_inv _ _ _ _ _ _ HC) as [v1' [-> HV]].
+    destruct (C.R_n_Res_inv _ _ _ _ _ HC) as [v1' [-> HV]].
     destruct (Erase.R_res_inv_l _ _ HA) as [v2' [-> HVE]].
     exists v2'; split; [exists v1'; split; assumption |].
     eapply C0.R_n_V_n; eauto.
   Qed.
 
-  Lemma R_n_Res_inv θ ω n m p v1 r2 :
-    R_n θ ω n m p (A0.Res v1) r2 ->
-    exists v2, r2 = A0.Res v2 /\ V_n θ ω n m p v1 v2.
+  Lemma R_n_Res_inv c n m p v1 r2 :
+    R_n c n m p (A0.Res v1) r2 ->
+    exists v2, r2 = A0.Res v2 /\ V_n c n m p v1 v2.
   Proof.
     intros H.
     pose proof H as Hc.
     unfold R_n, Cross in Hc.
     destruct Hc as [r2' [[r1' [HC HA]] HC1]].
-    destruct (C.R_n_Res_inv _ _ _ _ _ _ HC) as [v1' [-> HV]].
+    destruct (C.R_n_Res_inv _ _ _ _ _ HC) as [v1' [-> HV]].
     destruct (Erase.R_res_inv_l _ _ HA) as [v2' [-> HVE]].
     destruct (C0.R_n_Res_inv _ _ _ HC1) as [v2 [-> HV1]].
     exists v2; split; [reflexivity |].
@@ -92,9 +98,9 @@ Section Comp_n.
   Qed.
 
   (* The empty environments are related when there are no free variables. *)
-  Lemma G_n_empty θ ω n m p Γ :
+  Lemma G_n_empty c n m p Γ :
     Γ \subset (Empty_set _) ->
-    G_n θ ω n m p Γ (M.empty _) (M.empty _).
+    G_n c n m p Γ (M.empty _) (M.empty _).
   Proof.
     intros Hclosed.
     unfold G_n, Cross.
@@ -118,21 +124,21 @@ Section Adequacy.
 
   Lemma Top_n_adequacy n m p e1 e2:
     Top_n n m p e1 e2 ->
-    exists θ ω,
+    exists c,
         forall ρ1 ρ2,
-          G_n θ ω n m p (A0.occurs_free e1) ρ1 ρ2 ->
+          G_n c n m p (A0.occurs_free e1) ρ1 ρ2 ->
           forall j1 r1,
             A0.bstep_fuel ρ1 e1 j1 r1 ->
             exists j2 r2,
               A0.bstep_fuel ρ2 e2 j2 r2 /\
-                R_n θ ω n m p r1 r2.
+                R_n c n m p r1 r2.
   Proof.
     unfold Top_n, Cross.
     intros [e2' [[e1' [HC0 HA]] HC1]].
 
     (* the contexts come from the semantic pipeline *)
-    destruct (C.Top_n_adequacy _ _ _ _ HC0) as [θ [ω Hrun]].
-    exists θ, ω.
+    destruct (C.Top_n_adequacy _ _ _ _ HC0) as [c Hrun].
+    exists c.
     intros ρ1 ρ2 HG j1 r1 Hstep.
     unfold G_n, Cross in HG.
     destruct HG as [ρ2' [[ρ1' [HG0 HGE]] HG1]].
@@ -164,16 +170,16 @@ Section Adequacy.
   Lemma Top_n_adequacy_closed n m p e1 e2:
     Top_n n m p e1 e2 ->
     A0.occurs_free e1 \subset (Empty_set _) ->
-    exists θ ω,
+    exists c,
         forall j1 r1,
           A0.bstep_fuel (M.empty _) e1 j1 r1 ->
           exists j2 r2,
             A0.bstep_fuel (M.empty _) e2 j2 r2 /\
-              R_n θ ω n m p r1 r2.
+              R_n c n m p r1 r2.
   Proof.
     intros Hrel Hclosed.
-    destruct (Top_n_adequacy n m p e1 e2 Hrel) as [θ [ω Hrun]].
-    exists θ, ω.
+    destruct (Top_n_adequacy n m p e1 e2 Hrel) as [c Hrun].
+    exists c.
     intros j1 r1 Hstep.
     eapply Hrun; [| exact Hstep].
     apply G_n_empty; exact Hclosed.
@@ -182,40 +188,40 @@ Section Adequacy.
   (* Termination Preservation *)
   Theorem Top_n_preserves_termination n m p e1 e2 :
     Top_n n m p e1 e2 ->
-    exists θ ω,
+    exists c,
         forall ρ1 ρ2,
-          G_n θ ω n m p (A0.occurs_free e1) ρ1 ρ2 ->
+          G_n c n m p (A0.occurs_free e1) ρ1 ρ2 ->
           forall j1 v1,
             A0.bstep_fuel ρ1 e1 j1 (A0.Res v1) ->
             exists j2 v2,
               A0.bstep_fuel ρ2 e2 j2 (A0.Res v2) /\
-                V_n θ ω n m p v1 v2.
+                V_n c n m p v1 v2.
   Proof.
     intros Hrel.
-    destruct (Top_n_adequacy n m p e1 e2 Hrel) as [θ [ω Hrun]].
-    exists θ, ω.
+    destruct (Top_n_adequacy n m p e1 e2 Hrel) as [c Hrun].
+    exists c.
     intros ρ1 ρ2 HG j1 v1 Hstep.
     destruct (Hrun ρ1 ρ2 HG j1 _ Hstep) as [j2 [r2 [Hstep2 HR]]].
-    destruct (R_n_Res_inv _ _ _ _ _ _ _ HR) as [v2 [-> HV]].
+    destruct (R_n_Res_inv _ _ _ _ _ _ HR) as [v2 [-> HV]].
     exists j2, v2; split; assumption.
   Qed.
 
   Theorem Top_n_preserves_termination_closed n m p e1 e2 :
     Top_n n m p e1 e2 ->
     A0.occurs_free e1 \subset (Empty_set _) ->
-    exists θ ω,
+    exists c,
         forall j1 v1,
           A0.bstep_fuel (M.empty _) e1 j1 (A0.Res v1) ->
           exists j2 v2,
             A0.bstep_fuel (M.empty _) e2 j2 (A0.Res v2) /\
-              V_n θ ω n m p v1 v2.
+              V_n c n m p v1 v2.
   Proof.
     intros Hrel Hclosed.
-    destruct (Top_n_adequacy_closed n m p e1 e2 Hrel Hclosed) as [θ [ω Hrun]].
-    exists θ, ω.
+    destruct (Top_n_adequacy_closed n m p e1 e2 Hrel Hclosed) as [c Hrun].
+    exists c.
     intros j1 v1 Hstep.
     destruct (Hrun j1 _ Hstep) as [j2 [r2 [Hstep2 HR]]].
-    destruct (R_n_Res_inv _ _ _ _ _ _ _ HR) as [v2 [-> HV]].
+    destruct (R_n_Res_inv _ _ _ _ _ _ HR) as [v2 [-> HV]].
     exists j2, v2; split; assumption.
   Qed.
 
@@ -225,13 +231,13 @@ Section Refinement.
 
   Definition val_ref := Cross (Cross C.val_ref EC.val_ref) C0.val_ref.
 
-  Lemma R_n_res_val_ref {θ ω n m p v1 v2} :
-    R_n θ ω n m p (A0.Res v1) (A0.Res v2) ->
+  Lemma R_n_res_val_ref {c n m p v1 v2} :
+    R_n c n m p (A0.Res v1) (A0.Res v2) ->
     val_ref v1 v2.
   Proof.
     unfold R_n, val_ref, Cross.
     intros [r2' [[r1' [HC HA]] HC1]].
-    destruct (C.R_n_Res_inv _ _ _ _ _ _ HC) as [v1' [-> HV]].
+    destruct (C.R_n_Res_inv _ _ _ _ _ HC) as [v1' [-> HV]].
     destruct (Erase.R_res_inv_l _ _ HA) as [v2' [-> HVE]].
     pose proof (C.R_n_res_val_ref HC) as Hvr.
     (* the value handed over to Erase is well-formed and exposed *)
@@ -240,16 +246,16 @@ Section Refinement.
       exact (C1.val_ref_exposed_r _ _ Hvr1). }
     exists v2'; split.
     - exists v1'; split; [exact Hvr |].
-      exact (EC.V_val_ref (C.V_n_wf_val_r _ _ _ _ _ _ HV) Hex HVE).
+      exact (EC.V_val_ref (C.V_n_wf_val_r _ _ _ _ _ HV) Hex HVE).
     - exact (C0.R_n_res_val_ref HC1).
   Qed.
 
   (* Behavioral Refinement *)
   Theorem Top_n_val_ref n m p e1 e2 :
     Top_n n m p e1 e2 ->
-    exists θ ω,
+    exists c,
       forall ρ1 ρ2,
-        G_n θ ω n m p (A0.occurs_free e1) ρ1 ρ2 ->
+        G_n c n m p (A0.occurs_free e1) ρ1 ρ2 ->
         forall j1 v1,
           A0.bstep_fuel ρ1 e1 j1 (A0.Res v1) ->
           exists j2 v2,
@@ -257,11 +263,11 @@ Section Refinement.
               val_ref v1 v2.
   Proof.
     intros Hrel.
-    destruct (Top_n_adequacy n m p e1 e2 Hrel) as [θ [ω Hrun]].
-    exists θ, ω.
+    destruct (Top_n_adequacy n m p e1 e2 Hrel) as [c Hrun].
+    exists c.
     intros ρ1 ρ2 HG j1 v1 Hstep.
     destruct (Hrun ρ1 ρ2 HG j1 _ Hstep) as [j2 [r2 [Hstep2 HR]]].
-    destruct (R_n_Res_inv _ _ _ _ _ _ _ HR) as [v2 [-> _]].
+    destruct (R_n_Res_inv _ _ _ _ _ _ HR) as [v2 [-> _]].
     exists j2, v2; split; [exact Hstep2 | exact (R_n_res_val_ref HR)].
   Qed.
 
@@ -275,10 +281,10 @@ Section Refinement.
           val_ref v1 v2.
   Proof.
     intros Hrel Hclosed.
-    destruct (Top_n_adequacy_closed n m p e1 e2 Hrel Hclosed) as [θ [ω Hrun]].
+    destruct (Top_n_adequacy_closed n m p e1 e2 Hrel Hclosed) as [c Hrun].
     intros j1 v1 Hstep.
     destruct (Hrun j1 _ Hstep) as [j2 [r2 [Hstep2 HR]]].
-    destruct (R_n_Res_inv _ _ _ _ _ _ _ HR) as [v2 [-> _]].
+    destruct (R_n_Res_inv _ _ _ _ _ _ HR) as [v2 [-> _]].
     exists j2, v2; split; [exact Hstep2 | exact (R_n_res_val_ref HR)].
   Qed.
 
@@ -331,3 +337,9 @@ Section Linking.
   Qed.
 
 End Linking.
+
+End Pipeline.
+
+(* The pipeline for each analysis *)
+Module SimpleSemCompTop := Pipeline SimpleCFAComp.CFA.
+Module kCFASemCompTop := Pipeline kCFAComp.CFA.
