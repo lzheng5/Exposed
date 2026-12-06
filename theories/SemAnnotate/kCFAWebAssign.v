@@ -1152,41 +1152,6 @@ Section Compat.
       + eapply R_mono; [exact HR | lia].
   Qed.
 
-  (* The callee of a call at site `l`, made from context `δ`, is recorded at
-     its entry context `acalls_of c' (push (c, l) δ)`, and so is that entry
-     context, for its body:
-     - an escaped callee: by `escapes_ok`, at every context;
-     - a known (internal, non-escaped) callee: by the static analysis of the
-       call site, which the dynamic checks do not record (TODO). *)
-  Lemma call_entry_ok {θ c Γ β ρ1 f c' l' f' β' ρ1' xs' e} δ l :
-    An.analysis_context_escape_ok θ ->
-    An.cescaped_env c Γ ρ1 ->
-    An.cbinding_env c (θ c) Γ β ρ1 ->
-    (f \in Γ) ->
-    M.get f ρ1 = Some (An.CTag (θ c') c' l' (An.CVfun f' β' ρ1' xs' e)) ->
-    (An.AVfun l' f' β' xs' e \in An.ai_env (θ c') (f', acalls_of c' (push (c, l) δ))) /\
-      (acalls_of c' (push (c, l) δ) \in An.ai_ctx (θ c') l').
-  Proof.
-    intros Hescθ Hesc_env Hbind_env Hf Hget.
-    destruct (Hescθ c') as [_ [Hesc_fun _]].
-    pose proof (fun (Hfesc : An.AVfun l' f' β' xs' e \in An.ai_esc (θ c')) =>
-                  Hesc_fun _ _ _ _ _ Hfesc (acalls_of c' (push (c, l) δ)))
-      as Hesc_entry.
-    destruct (Nat.eq_dec c' c) as [-> | Hneq].
-    - pose proof (An.cbinding_env_get _ _ Hbind_env Hf Hget) as Hbind_f.
-      unfold An.cbinding, An.cflows in Hbind_f; simpl in Hbind_f.
-      destruct (proj1 Hbind_f eq_refl) as [Hknown | [Hfesc _]].
-      + (* known callee: needs the static check of the call site (`Acheck_app`),
-           or a dynamic check of these two facts in `Cbstep_app_Internal` *)
-        admit.
-      + destruct (Hesc_entry Hfesc) as [Hctx [Henv _]].
-        split; assumption.
-    - pose proof (An.cescaped_env_get _ _ Hesc_env Hf Hget) as Hesc_f.
-      unfold An.cescaped in Hesc_f; simpl in Hesc_f.
-      destruct (Hesc_entry (Hesc_f Hneq)) as [Hctx [Henv _]].
-      split; assumption.
-  Admitted.
-
   (* A call at the site `l` of the unit `c`, made from context `δ`, whose edge
      is predicted by `c`, runs as the callee's body does, in the callee's entry
      context `acalls_of c' (push (c, l) δ)`, under the callee's web map, and the
@@ -1213,6 +1178,8 @@ Section Compat.
          (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
       ρ3 e j (An.ai_ret A' (l', acalls_of c' (push (c, l) δ))) (An.CRes v) I1 ->
     ((c' = c /\
+        (An.AVfun l' f' β' xs' e \in An.ai_env A' (f', acalls_of c' (push (c, l) δ))) /\
+        (acalls_of c' (push (c, l) δ) \in An.ai_ctx A' l') /\
         Forall2 (fun x' v => An.cbinding c (θ c) x' (acalls_of c' (push (c, l) δ)) v) xs' vs1 /\
         bdr' = false) \/
        (c <> c' /\
@@ -1244,10 +1211,6 @@ Section Compat.
     destruct HV as [_ [Hwf2 [Heql [HW [w2 [Hw2 [Hkind2 [Heqf [Heqxs [Heqe [_ [_ [_ HVb]]]]]]]]]]]]].
     subst l2 W2 f2 xs2 e2.
 
-    (* the callee and its entry context are recorded *)
-    destruct (call_entry_ok δ l Hescθ (G_cescaped_env _ _ HG) (G_cbinding_env _ _ HG) Hf Hget1)
-      as [Hsite Hctx].
-
     (* the call has the callee's arity, hence, when exposed, its web *)
     assert (Hlen_call : length xs = length xs')
       by exact (eq_trans (get_list_length_eq _ _ _ Hgl1) (eq_sym (set_lists_length_eq _ _ _ _ Hset1))).
@@ -1265,7 +1228,8 @@ Section Compat.
       by (eapply V_mono_Forall; [exact HVs | lia]).
     pose proof (An.cescaped_env_get_list (G_cescaped_env _ _ HG) _ _ Hxs Hgl1) as Hesc_args.
 
-    destruct Hcall as [[-> [Hbind_params ->]] | [Hneqc [Hfesc [Hlelim [Hesc_args' [_ ->]]]]]].
+    destruct Hcall
+      as [[-> [Hsite [Hctx [Hbind_params ->]]]] | [Hneqc [Hfesc [Hlelim [Hesc_args' [_ ->]]]]]].
     - (* internal call *)
       assert (Heqw : w2 = w)
         by exact (web_map_edge_eq (w_fun_ext (length xs)) Hω Hint Hin
@@ -1306,13 +1270,17 @@ Section Compat.
                     (fun _ => Hlelim) Hw2 Hw Hk2 Hk).
       subst w2.
 
-      (* the parameters belong to the callee's unit: its closure has escaped,
-         so by `escapes_ok` every parameter holds `AVtop` at the entry context *)
+      (* the closure has escaped from its unit, so by `escapes_ok` it is
+         recorded at every entry context, that context is recorded for its
+         body, and every parameter holds `AVtop` there *)
+      destruct (Hescθ c') as [_ [Hesc_ok _]].
+      destruct (Hesc_ok _ _ _ _ _ Hfesc (acalls_of c' (push (c, l) δ)))
+        as [Hctx [Hsite [Hparams _]]].
+
+      (* the parameters belong to the callee's unit *)
       assert (Hbind_params :
                 Forall2 (fun x v => An.cbinding c' (θ c') x (acalls_of c' (push (c, l) δ)) v) xs' vs1).
-      { destruct (Hescθ c') as [_ [Hesc_ok _]].
-        destruct (Hesc_ok _ _ _ _ _ Hfesc (acalls_of c' (push (c, l) δ))) as [_ [_ [Hparams _]]].
-        eapply (An.cbinding_handover_list (not_eq_sym Hneqc));
+      { eapply (An.cbinding_handover_list (not_eq_sym Hneqc));
           [ exact (An.wf_cenv_get_list (G_wf_cenv_l _ _ HG) _ _ Hgl1)
           | exact Hesc_args
           | exact Hparams

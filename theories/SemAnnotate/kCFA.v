@@ -1170,6 +1170,11 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
   forall Rs { f f' l l' xs ρ' β' xs' e vs ρ'' i r I},
     M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
 
+    (* the callee is recorded at its entry context, and that entry context is
+       recorded for its body (`Acheck_app`, known-callee branch) *)
+    (AVfun l' f' β' xs' e \in ai_env A (f', tpush l (acalls_of c δ))) ->
+    (tpush l (acalls_of c δ) \in ai_ctx A l') ->
+
     (* the arguments flow to the parameters, bound in the entry context *)
     get_list xs ρ = Some vs ->
     Forall2 (fun x' v => cbinding c A x' (tpush l (acalls_of c δ)) v) xs' vs ->
@@ -1246,6 +1251,12 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 | Cbstep_letapp_Internal_Res :
   forall {x f f' l l' xs k ρ' β' xs' e vs ρ'' i i' v Rs r I1 I2},
     M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+
+    (* the callee is recorded at its entry context, and that entry context is
+       recorded for its body (`Acheck_app`, known-callee branch) *)
+    (AVfun l' f' β' xs' e \in ai_env A (f', tpush l (acalls_of c δ))) ->
+    (tpush l (acalls_of c δ) \in ai_ctx A l') ->
+
     get_list xs ρ = Some vs ->
     Forall2 (fun x' v => cbinding c A x' (tpush l (acalls_of c δ)) v) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
@@ -1264,6 +1275,11 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 | Cbstep_letapp_Internal_OOT :
   forall {x f f' l l' xs k ρ' β' xs' e vs ρ'' i Rs I},
     M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+
+    (* the callee is recorded at its entry context, and that entry context is
+       recorded for its body (`Acheck_app`, known-callee branch) *)
+    (AVfun l' f' β' xs' e \in ai_env A (f', tpush l (acalls_of c δ))) ->
+    (tpush l (acalls_of c δ) \in ai_ctx A l') ->
     get_list xs ρ = Some vs ->
     Forall2 (fun x' v => cbinding c A x' (tpush l (acalls_of c δ)) v) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
@@ -1365,7 +1381,7 @@ Proof.
     edestruct IHcbstep as [Heqv [Heqi HeqI]]; eauto; subst;
       hauto lq: on use: Extensionality_Ensembles unfold: Same_set, Included, interactions.
     fcrush.
-  - inv H4; invc.
+  - match goal with [Hc : cbstep _ _ _ _ _ _ (Eapp _ _ _) _ _ _ _ |- _] => inv Hc end; invc.
     fcrush.
     edestruct IHcbstep as [Heqv [Heqi HeqI]]; eauto; subst;
       hauto lq: on use: Extensionality_Ensembles unfold: Same_set, Included, interactions.
@@ -1378,7 +1394,7 @@ Proof.
   - (* Cbstep_letapp_External_OOT *)
     congruence.
   - (* Cbstep_letapp_Internal_Res *)
-    inv H7; invc.
+    match goal with [Hc : cbstep _ _ _ _ _ _ (Eletapp _ _ _ _ _) _ _ _ _ |- _] => inv Hc end; invc.
     + fcrush.
     + edestruct (IHcbstep I0 v i0 (CRes v1)) as [Heqv [Heqi HeqI]]; eauto; subst.
       edestruct (IHcbstep0 I3 v0 i'1 (CRes v') v') as [Heqv0 [Heqi0 HeqI0]]; eauto; subst.
@@ -1518,6 +1534,8 @@ Section CbstepInversion.
              (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
           ρ'' e j1 (ai_ret A' (l', acalls_of c' (push (c, l) δ))) (CRes v') I1 /\
         ((c' = c /\
+            (AVfun l' f' β' xs' e \in ai_env A' (f', acalls_of c' (push (c, l) δ))) /\
+            (acalls_of c' (push (c, l) δ) \in ai_ctx A' l') /\
             Forall2 (fun x' v => cbinding c A x' (acalls_of c' (push (c, l) δ)) v) xs' vs /\
             bdr' = false) \/
            (c <> c' /\
@@ -1562,7 +1580,7 @@ Section CbstepInversion.
       split; [reflexivity |].
       split; [reflexivity |].
       split; [eassumption |].
-      split; [left; split; [reflexivity | split; [eassumption | reflexivity]] |].
+      split; [left; split; [reflexivity | split; [eassumption | split; [eassumption | split; [eassumption | reflexivity]]]] |].
       split; [eassumption | split; eassumption].
   Qed.
 
@@ -1580,6 +1598,8 @@ Section CbstepInversion.
              (abenv_set f' (acalls_of c' (push (c, l) δ)) β'))
           ρ'' e j (ai_ret A' (l', acalls_of c' (push (c, l) δ))) (CRes v) I1 /\
         ((c' = c /\
+            (AVfun l' f' β' xs' e \in ai_env A' (f', acalls_of c' (push (c, l) δ))) /\
+            (acalls_of c' (push (c, l) δ) \in ai_ctx A' l') /\
             Forall2 (fun x' v => cbinding c A x' (acalls_of c' (push (c, l) δ)) v) xs' vs /\
             bdr' = false) \/
            (c <> c' /\
@@ -1617,7 +1637,7 @@ Section CbstepInversion.
       split; [eassumption |].
       split; [reflexivity |].
       split; [eassumption |].
-      left; split; [reflexivity | split; [eassumption | reflexivity]].
+      left; split; [reflexivity | split; [eassumption | split; [eassumption | split; [eassumption | reflexivity]]]].
   Qed.
 
   Lemma cbstep_constr_inv {A c bdr δ β ρ x l t ys k j Rs r I} :
@@ -3168,66 +3188,44 @@ Section Compat.
       rename H9 into Hint.
       rename H10 into Hext.
 
+      (* the callee is recorded at its entry context, and that entry context is
+         recorded for its body: from the static check of the call site for a
+         known callee, and from `escapes_ok` for an escaped one *)
+      assert (Hentry : (AVfun l0 v0 β0 xs0 e0 \in ai_env A0 (v0, acalls_of c1 (push (c, l) δ))) /\
+                       (acalls_of c1 (push (c, l) δ) \in ai_ctx A0 l0)).
+      { pose proof Hwf2 as Hwf'; inv Hwf'.
+        destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc]; subst.
+        + unfold cbinding, cflows in Hbind2.
+          destruct Hbind2 as [Hbind2 _].
+          destruct (Hbind2 eq_refl).
+          * simpl in H1.
+            edestruct (Hint l0 v0) as [Hctx [Henv _]]; eauto.
+            rewrite acalls_of_internal; split; assumption.
+          * destruct H1 as [Hesc Htop].
+            simpl in Hesc.
+            edestruct Hext as [_ [_ Hfun_esc]]; eauto.
+            edestruct (Hfun_esc l0 v0) as [Hctx [Henv _]]; eauto.
+            rewrite acalls_of_internal; split; assumption.
+        + unfold cbinding, cflows in Hbind2.
+          destruct Hbind2 as [_ Hbind2].
+          specialize (Hbind2 Hneqc).
+
+          unfold cescaped in Hesc2.
+          specialize (Hesc2 Hneqc).
+          simpl in Hesc2.
+
+          (* foreign call: the closure has escaped from its unit [c1], so by
+             [escapes_ok (θ c1)] it is recorded at every entry context *)
+          unfold analysis_context_escape_ok, escapes_ok in Hescθ.
+          destruct (Hescθ c1) as [_ [Hesc_fun _]].
+          destruct (Hesc_fun _ _ _ _ _ Hesc2 (acalls_of c1 (push (c, l) δ))) as [Hctx [Henv _]].
+          split; assumption. }
+      destruct Hentry as [Hsite Hctx].
+
       assert (HE : E θ A0 c1 (negb (c1 =? c)) (i - (i - i)) ρ'' (push (c, l) δ) (abenv_set_list xs0 (acalls_of c1 (push (c, l) δ)) (M.set v0 (acalls_of c1 (push (c, l) δ)) β0)) ρ4 e0 (ai_ret A0 (l0, acalls_of c1 (push (c, l) δ)))).
       {
         eapply (HV _ i c _ vs vs2); eauto.
         - apply V_mono_Forall with (S i); auto; lia.
-
-        (* Note the following cases all have similar forms *)
-        - pose proof Hwf2 as Hwf'; inv Hwf'.
-          destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc]; subst.
-          + unfold cbinding, cflows in Hbind2.
-            destruct Hbind2 as [Hbind2 _].
-            destruct (Hbind2 eq_refl).
-            * simpl in H1.
-              edestruct (Hint l0 v0) as [_ [Henv _]]; eauto.
-              rewrite acalls_of_internal; auto.
-            * destruct H1 as [Hesc Htop].
-              simpl in Hesc.
-              edestruct Hext as [_ [_ Hfun_esc]]; eauto.
-              edestruct (Hfun_esc l0 v0) as [_ [Henv _]]; eauto.
-              rewrite acalls_of_internal; auto.
-          + unfold cbinding, cflows in Hbind2.
-            destruct Hbind2 as [_ Hbind2].
-            specialize (Hbind2 Hneqc).
-
-            unfold cescaped in Hesc2.
-            specialize (Hesc2 Hneqc).
-            simpl in Hesc2.
-
-            (* foreign call: the closure has escaped from its unit [c1], so by
-               [escapes_ok (θ c1)] it is recorded at every entry context *)
-            unfold analysis_context_escape_ok, escapes_ok in Hescθ.
-            destruct (Hescθ c1) as [_ [Hesc_fun _]].
-            destruct (Hesc_fun _ _ _ _ _ Hesc2 (acalls_of c1 (push (c, l) δ))) as [_ [Henv _]]; auto.
-
-        - (* Similarly, we get the context from the abstract semantics and escapes_ok *)
-          pose proof Hwf2 as Hwf'; inv Hwf'.
-          destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc]; subst.
-          + unfold cbinding, cflows in Hbind2.
-            destruct Hbind2 as [Hbind2 _].
-            destruct (Hbind2 eq_refl).
-            * simpl in H1.
-              edestruct (Hint l0 v0) as [Hctx _]; eauto.
-              rewrite acalls_of_internal; auto.
-            * destruct H1 as [Hesc Htop].
-              simpl in Hesc.
-              edestruct Hext as [_ [_ Hfun_esc]]; eauto.
-              edestruct (Hfun_esc l0 v0) as [Hctx _]; eauto.
-              rewrite acalls_of_internal; auto.
-          + unfold cbinding, cflows in Hbind2.
-            destruct Hbind2 as [_ Hbind2].
-            specialize (Hbind2 Hneqc).
-
-            unfold cescaped in Hesc2.
-            specialize (Hesc2 Hneqc).
-            simpl in Hesc2.
-
-            (* foreign call: the closure has escaped from its unit [c1], so by
-               [escapes_ok (θ c1)] it is recorded at every entry context *)
-            unfold analysis_context_escape_ok, escapes_ok in Hescθ.
-            destruct (Hescθ c1) as [_ [Hesc_fun _]].
-            destruct (Hesc_fun _ _ _ _ _ Hesc2 (acalls_of c1 (push (c, l) δ))) as [Hctx _]; auto.
 
         - destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc].
           + (* internal call *)
