@@ -83,6 +83,7 @@ Definition web_map_exposed (W : web_map) (A : An.analysis_result) : Prop :=
 (* every label in `avs` is exposed *)
 Definition aexposed_avals A avs := forall av, (av \in avs) -> (An.label_of av \in aexposed A).
 
+(* TODO: refactor *)
 (* --------------------------------------------------------------- *)
 (* Web Strategies                                                  *)
 (* --------------------------------------------------------------- *)
@@ -182,7 +183,7 @@ Section LRBase.
   Variable ω : web_map_context.
   Hypothesis ω_valid : valid_web_map_context ω θ.
 
-  Definition R'(P : nat -> An.clval -> clval -> Prop) (i : nat) (r1 : An.cres) (r2 : cres) :=
+  Definition R' (P : nat -> An.clval -> clval -> Prop) (i : nat) (r1 : An.cres) (r2 : cres) :=
     match r1, r2 with
     | An.COOT, COOT => True
     | An.CRes v1, CRes v2 => P i v1 v2

@@ -2088,7 +2088,7 @@ Section LRBase.
                         let δ' := push (c, l) δ in
                         let δ_hat := acalls_of c2 δ' in
 
-                        (* Invariants for the closure itself *)
+                        (* Invariants for the closure itself (depending on the callee context) *)
                         (* 1. abstract closure is recorded at the *callee* context in the *defining unit* instead of the *defining context*
 
                               note when the body runs, f2 is bound in abenv_set_list xs2 δ_hat (M.set f2 δ_hat β2),
@@ -2106,6 +2106,7 @@ Section LRBase.
                         Forall (cescaped c2) vs2 ->
                         Forall2 (fun x v => cbinding c2 A2 x δ_hat v) xs2 vs2 ->
 
+                        (* TODO: move above *)
                         (* 2. invariants for foreign call: the closure has escaped its unit *)
                         (c2 <> c -> AVfun l2 f2 β2 xs2 e2 \in ai_esc A2) ->
 
