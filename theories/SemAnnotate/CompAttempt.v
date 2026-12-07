@@ -8,22 +8,43 @@ From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util RelComp.
 From LambdaANF Require Import ANF.
-From SemAnnotate Require Import LabeledANF Label Checking Reify.
 From LambdaWeb Require Import ANF.
+From SemAnnotate Require Comp SimpleAnnotateComp.
 
 Module AS := LambdaANF.ANF.
-Module AI := SemAnnotate.LabeledANF.
 Module AT := LambdaWeb.ANF.
 
-Module L := Label.
-Module C := Checking.
-Module R := Reify.
+(* Why the Annotate Functor Cannot Be Reused for the Semantic Pipeline
 
-(* This file is used to illustrate we cannot establish an equivalence between the top-level abstract relation from the Annotate functor and the top-level composed relation. *)
-(* This explains why the Annotate functor is too abstract for semantic analyses and why we need [SemAnnotate.v]. *)
+   Goal: get the top-level theorems of the Annotate functor (see
+   `TrivialAnnotate/Annotate.v`) for free, by showing that the composed
+   pipeline (see `Comp.v`)
 
-(* Top-level Logical Relations *)
-(* These are essentially the unpacked Annotate functor definitions. *)
+     LambdaANF --Label--> LabeledANF --CFA--> .. --WebAssign--> .. --Rewrite--> LambdaWeb
+
+   implies the top-level Annotate relation.
+
+   At the top level only exposed values cross the boundary, and on exposed
+   values the Annotate relation does not depend on the analysis (see
+   `AnnotateVVTop.exposed_V_relate`).  So the question boils down to the
+   *equivalence* of the composed V relation and the Annotate V relation on
+   exposed values ([V_V_top] below).
+
+   They are not equivalent: the composed relation is more concrete.  It
+   makes every intermediate value explicit and requires them to satisfy the
+   invariants of each stage, whereas the Annotate relation only relates the
+   two ends.  Going from the Annotate relation to the composed one means
+   recovering information the Annotate relation does not have.
+
+   We use the 0CFA pipeline (`SimpleAnnotatePipeline`) for illustration. *)
+
+(* ------------------------------------------------------------------ *)
+(* The Top-level Annotate Relation                                    *)
+(* ------------------------------------------------------------------ *)
+
+(* The unpacked `AnnotateTop` relation of `TrivialAnnotate/Annotate.v`, where
+   every value is exposed. *)
+
 Definition R' (P : nat -> AS.val -> AT.wval -> Prop) (i : nat) (r1 : AS.res) (r2 : AT.res) :=
   match r1, r2 with
   | AS.OOT, AT.OOT => True
@@ -31,7 +52,7 @@ Definition R' (P : nat -> AS.val -> AT.wval -> Prop) (i : nat) (r1 : AS.res) (r2
   | _, _ => False
   end.
 
-Definition E' (P : nat -> AS.val -> AT.wval -> Prop) (ex : bool) (i : nat) (ρ1 : AS.env) (e1 :AS.exp) (ρ2 : AT.env) (e2 : AT.exp) : Prop :=
+Definition E' (P : nat -> AS.val -> AT.wval -> Prop) (ex : bool) (i : nat) (ρ1 : AS.env) (e1 : AS.exp) (ρ2 : AT.env) (e2 : AT.exp) : Prop :=
   forall j1 r1,
     j1 <= i ->
     AS.bstep_fuel ρ1 e1 j1 r1 ->
@@ -44,6 +65,7 @@ Fixpoint V_top (i : nat) (v1 : AS.val) (wv2 : AT.wval) {struct i} : Prop :=
     exposed wv2 /\
     match wv2 with
     | AT.TAG _ w2 v2 =>
+        (* note: any exposed web [w2] is accepted *)
         match v1, v2 with
         | AS.Vconstr c1 vs1, AT.Vconstr c2 vs2 =>
             c1 = c2 /\
@@ -53,11 +75,11 @@ Fixpoint V_top (i : nat) (v1 : AS.val) (wv2 : AT.wval) {struct i} : Prop :=
               end
 
         | AS.Vfun f1 ρ1 xs1 e1, AT.Vfun f2 ρ2 xs2 e2 =>
-            (* note function arguments and result are always exposed regardless of whether a function is known or unknown *)
             length xs1 = length xs2 /\
               match i with
               | 0 => True
               | S i0 =>
+                  (* note: only the behavior of the two bodies is related *)
                   forall j vs1 vs2 ρ3 ρ4,
                     j <= i0 ->
                     Forall exposed vs2 ->
@@ -75,9 +97,8 @@ Definition R_top := (R' V_top).
 
 Definition E_top := (E' V_top).
 
-Definition G_top i Γ1 ρ1 Γ2 ρ2 :=
+Definition G_top i Γ1 ρ1 ρ2 :=
   wf_env ρ2 /\
-    Γ2 \subset Γ1 /\
     forall x,
       (x \in Γ1) ->
       exists v1 v2,
@@ -88,75 +109,84 @@ Definition G_top i Γ1 ρ1 Γ2 ρ2 :=
 Definition trans_correct_top etop etop' :=
   AT.occurs_free etop' \subset AS.occurs_free etop /\
     forall i ρ1 ρ2,
-      G_top i (AS.occurs_free etop) ρ1 (AT.occurs_free etop') ρ2 ->
+      G_top i (AS.occurs_free etop) ρ1 ρ2 ->
       E_top true i ρ1 etop ρ2 etop'.
 
-(* Top-level Composed Relations *)
-Definition V i := Cross (fun v1 v2 => L.V i v1 v2)
-                    (Cross (fun v1 v2 => C.V_top i v1 v2)
-                       (fun v1 v2 => R.V_top i v1 v2)).
+(* ------------------------------------------------------------------ *)
+(* The Composed Relation                                              *)
+(* ------------------------------------------------------------------ *)
 
-Lemma V_V_top_Forall :
-  forall i,
-    (forall m : nat,
-        m < S i ->
-        forall v1 v2,
-          exposed v2 ->
-          V m v1 v2 <-> V_top m v1 v2) ->
-    forall j vs1 vs2,
-      j <= i ->
-      Forall exposed vs2 ->
-      Forall2 (V j) vs1 vs2 <-> Forall2 (V_top j) vs1 vs2.
-Proof.
-  intros.
-  revert vs1 j H0.
-  induction H1; simpl; intros.
-  - split; intros; inv H1; auto.
-  - split; intros; inv H3; constructor; auto;
-      solve [ eapply H; try lia; eauto |
-              eapply IHForall; eauto ].
-Qed.
+Module P := SemAnnotate.Comp.SimpleAnnotatePipeline.
 
-(* This is not provable.
-   The top-level environment will get into the way.
-    Note here we have to construct an annotated ρ on the spot. But we cannot. *)
+(* [P.V c v1 v2] unfolds to: there are intermediate values [vL] (labeled),
+   [vA] (analysis-colored), and [vW] (web-colored) such that
+
+     forall k, Label.V k v1 vL
+     forall k, SimpleCFA.V_top θ k vL vA
+     forall k, SimpleWebAssign.V_top θ ω k vA vW
+     forall k, Rewrite.V_top k vW v2
+
+   where [c = (θ, ω)]. *)
+
+(* ------------------------------------------------------------------ *)
+(* The Equivalence Fails                                              *)
+(* ------------------------------------------------------------------ *)
+
+(* Note the composed relation is not step-indexed (every stage is
+   [forall k]), so we compare it with [forall i, V_top i]. *)
 Lemma V_V_top :
-  forall i v1 v2,
+  forall c v1 v2,
     exposed v2 ->
-    (V i v1 v2 <-> V_top i v1 v2).
+    (P.V c v1 v2 <-> forall i, V_top i v1 v2).
 Proof.
-  intro i.
-  induction i using lt_wf_rec; intros.
-  unfold V, Cross.
-  split; intros.
-  - admit.
-  - destruct i; simpl in *;
-      destruct H1 as [Hwf [Hex HV]].
-    + destruct v2; destruct v1;
-        destruct v; try firstorder.
-      * (* exists (AI.Tag l0 (AI.Vfun v t l1 e)). (* ? env? *) *)
+  intros c v1 v2 Hex.
+  split; intros HV.
+  - (* (->) composed => Annotate.
+
+       Fine for constructors.  But for closures, [V_top] hands us arguments
+       related by [V_top] only, whereas the composed closure relation needs
+       arguments related by the composed relation.  By contravariance, this
+       direction already needs the other direction (<-). *)
+    admit.
+  - (* (<-) Annotate => composed.
+
+       Given [v1 = Vfun f ρ1 xs e1] and [v2 = Tag w (Vfun f ρ2 xs e2)], where
+       [e2] is arbitrary code only known to behave like [e1], we have to
+       invent [vL], [vA], [vW]:
+
+       1. The analysis and web assignment stages relate closures with the
+          *same* body ([e1 = e2] in `SimpleCFA.V` and `SimpleWebAssign.V`),
+          so the bodies of [vL], [vA], [vW] are all one labeled body [eL].
+          The closure must moreover be recorded in the analysis result of
+          its unit, with the web map covering its labels.
+
+       2. Rewrite then relates [vW] to [v2] semantically, i.e., it needs
+          [eL ⊑ e2].  But [V_top] only gives [e1 ⊑ e2], and Label only gives
+          [e1 ⊑ eL].  Getting [eL ⊑ e2] would need the reverse [eL ⊑ e1],
+          which none of the stages provides.
+
+       3. The web assignment fixes the web of an exposed closure by its arity
+          ([w = w_fun_ext (length xs)], see `SimpleWebAssign.V`), and Rewrite
+          requires [w] to be the web of the closure's label.  [V_top] accepts
+          any exposed [w].  So unless `Exposed` is a singleton, this
+          direction is plainly false.
+
+       That is, [V_top] does not carry enough information to reconstruct
+       the intermediate values. *)
+    admit.
 Abort.
 
-Definition T_top := Cross L.trans_correct_top
-                      (Cross C.trans_correct_top
-                         R.trans_correct_top).
-
-Lemma T_top_trans_correct_top e1 e2 :
-  T_top e1 e2 ->
+(* Consequently, the composed top-level relation cannot be turned into the
+   Annotate one.  The environments related by [G_top] are exactly where we
+   would need (<-): to use the pipeline we have to build the intermediate
+   environments on the spot, but we cannot.  (On top of that, [G_top] only
+   holds at a single index [i], whereas each stage asks for [forall k].) *)
+Lemma trans_correct_trans_correct_top e1 e2 :
+  P.trans_correct_top e1 e2 ->
   trans_correct_top e1 e2.
 Proof.
-  unfold T_top, Cross, trans_correct_top, L.trans_correct_top, C.trans_correct_top, R.trans_correct_top.
-  intros.
-  destruct H as [e3 [HL [e3' [HC HR]]]].
-  destruct HL as [HS1 HL].
-  destruct HC as [HS2 [HW HC]].
-  destruct HR as [HS3 HR].
-
-  split; intros.
-  sfirstorder.
-
-  unfold E_top, E'; intros.
-
-  (* Still the top-level environments will get into the way *)
-  (* Note here we have to construct an annotated ρ on the spot. But we cannot. *)
+  intros HT.
+  split; [eapply P.trans_correct_top_subset; eauto |].
+  intros i ρ1 ρ2 HG.
+  (* need [P.G c (AS.occurs_free e1) ρ1 ρ2] from [G_top i ...ρ1 ρ2]: stuck. *)
 Abort.

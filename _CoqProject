@@ -74,7 +74,7 @@ theories/SemAnnotate/AnnotateComp.v
 theories/SemAnnotate/SimpleAnnotateComp.v
 theories/SemAnnotate/kCFAAnnotateComp.v
 theories/SemAnnotate/Comp.v
-#theories/SemAnnotate/CompAttempt.v
+theories/SemAnnotate/CompAttempt.v
 
 -Q theories/Comp Comp
 theories/Comp/TrivialComp.v
