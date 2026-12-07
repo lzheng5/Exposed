@@ -1346,6 +1346,211 @@ Section Compat.
         eapply V_mono; [exact HVv | lia].
   Qed.
 
+  (* A call binding its result at `x`: the call is as for `Eapp`
+     (`call_compat`), and its result is bound at `x` in the current abstract
+     context `acalls_of c δ` before the continuation runs. *)
+  Lemma letapp_compat A c W w Γ x f l xs k :
+    W ! l = Some w ->
+    (w \in Exposed -> w = w_fun_ext (length xs)) ->
+    (f \in Γ) ->
+    (FromList xs \subset Γ) ->
+    well_annotated A c W (x |: Γ) k ->
+    well_annotated A c W Γ (Eletapp x f l xs k).
+  Proof.
+    unfold well_annotated, E, E'.
+    intros Hw Hkind Hf Hxs Hk θ bdr δ β Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
+    subst A W.
+    destruct r1 as [| v1].
+    - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
+    - destruct (An.cbstep_fuel_inv Hstep) as [[_ [Heq _]] | [n1 [-> [Hb [_ [Hint _]]]]]];
+        [discriminate Heq |].
+      destruct (An.cbstep_letapp_Res_inv Hb)
+        as [A' [c' [l' [f' [β' [ρ1' [xs' [e [vs1 [ρ3 [n2 [n3 [v [I2 [I3 [bdr'
+             [Hget1 [Hgl1 [Hset1 [-> [-> [Hrun1 [Hcall [Hesc_v [Hbind_v Hrun_k]]]]]]]]]]]]]]]]]]]]]]]]].
+      destruct i as [| i]; [lia |].
+      assert (Hn2 : n2 <= i) by lia.
+      assert (Hin : ((c', l'), (c, l)) \in ((((c', l'), (c, l)) |: I2) :|: I3))
+        by (apply Union_introl; apply Union_introl; constructor).
+
+      (* the call *)
+      destruct (call_compat Hω Hescθ HG Hf Hxs Hw Hkind Hint Hin Hget1 Hgl1 Hset1 Hrun1 Hcall Hn2)
+        as [ρ2' [vs2 [ρ4 [j2 [v2 [Hget2 [Hgl2 [Hset2 [Hw' [Hrun2 [Hexp HVv]]]]]]]]]]].
+
+      (* its result is bound at `x`, in the current abstract context *)
+      assert (HG' : G θ ω c (i - n2) (x |: Γ) (An.abenv_set x (An.acalls_of c δ) β)
+                      (M.set x v ρ1) (M.set x v2 ρ2)).
+      { eapply G_set;
+          [ eapply G_mono; [exact HG | lia] | exact HVv | exact Hesc_v | exact Hbind_v ]. }
+
+      (* the continuation *)
+      destruct (Hk θ bdr δ (An.abenv_set x (An.acalls_of c δ) β) Rs ω ex eq_refl Hescθ Hbdr Hω
+                  eq_refl Hex (i - n2) _ _ HG' n3 (An.CRes v1) I3 ltac:(lia) Hrun_k)
+        as [j3 [r3 [Hrun3 HR]]].
+      exists (S (j2 + j3)), r3; split.
+      + apply CbstepF_Step.
+        * eapply Cbstep_letapp_Res;
+            [ exact Hget2 | exact Hgl2 | exact Hset2 | exact Hw | exact Hw'
+            | exact Hrun2 | exact Hrun3 | exact Hexp ].
+        * destruct ex; [eapply cbstep_fuel_to_exposed_cres; eauto | exact I].
+      + eapply R_mono; [exact HR | lia].
+  Qed.
+
+  Lemma constr_compat A c W w Γ x l t ys k :
+    W ! l = Some w ->
+    (w \in Exposed -> w = w_con_ext) ->
+    (FromList ys \subset Γ) ->
+    well_annotated A c W (x |: Γ) k ->
+    well_annotated A c W Γ (Econstr x l t ys k).
+  Proof.
+    unfold well_annotated, E, E'.
+    intros Hw Hkind Hys Hk θ bdr δ β Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
+    subst A W.
+    destruct (An.cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb _]]]].
+    - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
+    - destruct (An.cbstep_constr_inv Hb) as [vs1 [Hgl1 [Hfl1 [Hstep1 Hx]]]].
+      destruct (G_get_list _ _ HG ys vs1 Hys Hgl1) as [vs2 [Hgl2 HVs]].
+      pose proof (An.cescaped_env_get_list (G_cescaped_env _ _ HG) _ _ Hys Hgl1) as Hesc_vs.
+
+      (* an exposed constructor has exposed fields *)
+      assert (Hexvs : w \in Exposed -> Forall to_exposed vs2).
+      { intros Hwx.
+        destruct (Hω c) as [_ Hexp].
+        assert (Hl : l \in aexposed (θ c))
+          by (apply (Hexp _ _ Hw); exact Hwx).
+        eapply (V_exposed_Forall θ ω Hω); [exact HVs | exact Hesc_vs | exact Hfl1 |].
+        intros av Hav.
+        exact (AExp_fld _ _ _ Hl Hav). }
+
+      (* the new constructor is related at the remaining index *)
+      assert (HV : V θ ω (i - 1) (An.CTag (θ c) c l (An.CVconstr t vs1))
+                     (CTag (ω c) l (CVconstr t vs2))).
+      { eapply Vconstr_V; [exact Hw | exact Hkind | exact Hexvs |].
+        eapply V_mono_Forall; [exact HVs | lia]. }
+
+      (* `x` is bound in the current abstract context *)
+      assert (HG' : G θ ω c (i - 1) (x |: Γ)
+                      (An.abenv_set x (An.acalls_of c δ) β)
+                      (M.set x (An.CTag (θ c) c l (An.CVconstr t vs1)) ρ1)
+                      (M.set x (CTag (ω c) l (CVconstr t vs2)) ρ2)).
+      { eapply G_set.
+        - eapply G_mono; [exact HG | lia].
+        - exact HV.
+        - apply An.cescaped_defining.
+        - unfold An.cbinding, An.cflows, An.aval_of; simpl.
+          split; [intros _; left; exact Hx | intros Hneq; exfalso; apply Hneq; reflexivity]. }
+
+      destruct (Hk θ bdr δ (An.abenv_set x (An.acalls_of c δ) β) Rs ω ex eq_refl Hescθ Hbdr Hω
+                  eq_refl Hex (i - 1) _ _ HG' n1 r1 I1 ltac:(lia) Hstep1)
+        as [j2 [r2 [Hrun HR]]].
+      exists (S j2), r2; split.
+      + apply CbstepF_Step.
+        * eapply Cbstep_constr; [exact Hgl2 | exact Hw | exact Hexvs | exact Hrun].
+        * destruct ex; [eapply cbstep_fuel_to_exposed_cres; eauto | exact I].
+      + eapply R_mono; [exact HR | lia].
+  Qed.
+
+  Lemma proj_compat A c W w Γ x l n y k :
+    W ! l = Some w ->
+    (w \in Exposed -> w = w_con_ext) ->
+    (y \in Γ) ->
+    well_annotated A c W (x |: Γ) k ->
+    well_annotated A c W Γ (Eproj x l n y k).
+  Proof.
+    unfold well_annotated, E, E'.
+    intros Hw Hkind Hy Hk θ bdr δ β Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
+    subst A W.
+    destruct (An.cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb [_ [Hint _]]]]]].
+    - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
+    - destruct (An.cbstep_proj_inv Hb)
+        as [A' [c' [l' [t [vs1 [v1 [I' [Hgety1 [Hnth1 [Hext [Hesc1 [Hbind1 [Hstep1 ->]]]]]]]]]]]]].
+      destruct i as [| i]; [lia |].
+      destruct (G_get _ _ HG y _ Hy Hgety1) as [v2y [Hgety2 HVy]].
+      pose proof (An.wf_cval_CTag_inv (V_wf_cval_l _ _ HVy)) as [HA' _]; subst A'.
+      destruct (V_Vconstr_inv _ _ HVy) as [w' [vs2 [-> [Hw' [Hk' HVs]]]]].
+      simpl in HVs.
+      destruct (Forall2_nth_error Hnth1 HVs) as [v2 [Hnth2 HV]].
+
+      (* the constructor and its elimination share a web *)
+      assert (Hweq : w' = w)
+        by (exact (web_map_elim_eq Hω Hint (fun Hneq => proj2 (Hext Hneq)) Hw' Hw Hk' Hkind)).
+      subst w'.
+
+      assert (HG' : G θ ω c i (x |: Γ) (An.abenv_set x (An.acalls_of c δ) β)
+                      (M.set x v1 ρ1) (M.set x v2 ρ2)).
+      { eapply G_set;
+          [ eapply G_mono; [exact HG | lia] | exact HV | exact Hesc1 | exact Hbind1 ]. }
+
+      destruct (Hk θ bdr δ (An.abenv_set x (An.acalls_of c δ) β) Rs ω ex eq_refl Hescθ Hbdr Hω
+                  eq_refl Hex i _ _ HG' n1 r1 I' ltac:(lia) Hstep1)
+        as [j2 [r2 [Hrun HR]]].
+      exists (S j2), r2; split.
+      + apply CbstepF_Step.
+        * eapply Cbstep_proj; [exact Hgety2 | exact Hnth2 | exact Hw | exact Hw' | exact Hrun].
+        * destruct ex; [eapply cbstep_fuel_to_exposed_cres; eauto | exact I].
+      + eapply R_mono; [exact HR | lia].
+  Qed.
+
+  Lemma case_nil_compat A c W Γ x l :
+    well_annotated A c W Γ (Ecase x l []).
+  Proof.
+    unfold well_annotated, E, E'.
+    intros θ bdr δ β Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
+    destruct (An.cbstep_fuel_inv Hstep) as [[-> [-> ->]] | [n1 [-> [Hb _]]]].
+    - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
+    - destruct (An.cbstep_case_inv Hb) as [A' [c' [l' [t [vs1 [e' [I' [_ [Hft _]]]]]]]]].
+      inv Hft.
+  Qed.
+
+  Lemma case_cons_compat A c W w Γ x l t e cl :
+    W ! l = Some w ->
+    (w \in Exposed -> w = w_con_ext) ->
+    (x \in Γ) ->
+    well_annotated A c W Γ e ->
+    well_annotated A c W Γ (Ecase x l cl) ->
+    well_annotated A c W Γ (Ecase x l ((t, e) :: cl)).
+  Proof.
+    unfold well_annotated, E, E'.
+    intros Hw Hkind Hx He Hcl θ bdr δ β Rs ω ex Heqθ Hescθ Hbdr Hω HW Hex i ρ1 ρ2 HG j1 r1 I1 Hj1 Hstep.
+    subst A W.
+    destruct (An.cbstep_fuel_inv Hstep)
+      as [[-> [-> ->]] | [n1 [-> [Hb [Hres [Hint [Hok Hbd]]]]]]].
+    - exists 0, COOT; split; [apply CbstepF_OOT | exact I].
+    - destruct (An.cbstep_case_inv Hb)
+        as [A' [c' [l' [t' [vs1 [e' [I' [Hgetx1 [Hft [Hext [Hstep1 ->]]]]]]]]]]].
+      destruct (G_get _ _ HG x _ Hx Hgetx1) as [v2x [Hgetx2 HVx]].
+      pose proof (An.wf_cval_CTag_inv (V_wf_cval_l _ _ HVx)) as [HA' _]; subst A'.
+      destruct (V_Vconstr_inv _ _ HVx) as [w' [vs2 [-> [Hw' [Hk' _]]]]].
+
+      (* the constructor and its elimination share a web *)
+      assert (Hweq : w' = w)
+        by (exact (web_map_elim_eq Hω Hint (fun Hneq => proj2 (Hext Hneq)) Hw' Hw Hk' Hkind)).
+      subst w'.
+
+      destruct (find_tag_cons_inv Hft) as [[-> ->] | [Hft' Hneq]].
+      + (* the first branch is taken *)
+        destruct (He θ bdr δ β Rs ω ex eq_refl Hescθ Hbdr Hω eq_refl Hex i ρ1 ρ2 HG n1 r1 I' ltac:(lia) Hstep1)
+          as [j2 [r2 [Hrun HR]]].
+        exists (S j2), r2; split.
+        * apply CbstepF_Step.
+          -- eapply Cbstep_case; [exact Hgetx2 | apply find_tag_hd | exact Hw | exact Hw' | exact Hrun].
+          -- destruct ex; [eapply cbstep_fuel_to_exposed_cres; eauto | exact I].
+        * eapply R_mono; [exact HR | lia].
+      + (* a later branch is taken: run as the remaining branches do *)
+        assert (Hstep' : An.cbstep_fuel (θ c) c bdr δ β ρ1 (Ecase x l cl) (S n1) Rs r1
+                           (((c', l'), (c, l)) |: I')).
+        { apply An.CbstepF_Step; [| exact Hres | exact Hint | exact Hok | exact Hbd].
+          eapply An.Cbstep_case; [exact Hgetx1 | exact Hft' | exact Hext | exact Hstep1]. }
+        destruct (Hcl θ bdr δ β Rs ω ex eq_refl Hescθ Hbdr Hω eq_refl Hex i ρ1 ρ2 HG (S n1) r1 _ Hj1 Hstep')
+          as [j2 [r2 [Hrun HR]]].
+        exists j2, r2; split; [| exact HR].
+        eapply cbstep_fuel_case_cons; [| exact Hrun].
+        intros l'' W'' t'' vs'' Hget2.
+        unfold clval in *.
+        rewrite Hgetx2 in Hget2.
+        unfold CTag in Hget2; inv Hget2.
+        exact Hneq.
+  Qed.
+
   Lemma fundamental_property {A c W Γ e}:
     web_map_well_scoped W Γ e ->
     well_annotated A c W Γ e.
@@ -1360,12 +1565,12 @@ Section Compat.
       eapply fun_compat; eauto.
       eapply well_scoped_inv; eauto.
     - eapply app_compat; eauto.
-    - admit.
-    - admit.
-    - admit.
-    - admit.
-    - admit.
-  Admitted.
+    - eapply letapp_compat; eauto.
+    - eapply constr_compat; eauto.
+    - eapply proj_compat; eauto.
+    - eapply case_nil_compat; eauto.
+    - eapply case_cons_compat; eauto.
+  Qed.
 
 End Compat.
 
