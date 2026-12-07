@@ -7,11 +7,10 @@ Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util.
-From SemAnnotate Require Import LabeledANF WebAssignANF SimpleWebAssign.
+From SemAnnotate Require Import LabeledANF WebAssignANF.
 From LambdaWeb Require Import ANF.
 
 Module AS := LabeledANF.
-Module Aw := SimpleWebAssign.
 Module Wa := WebAssignANF.
 Module AT := LambdaWeb.ANF.
 
@@ -583,7 +582,6 @@ Lemma Vfun_V W Γ1 f l w xs e1 e2  :
     AT.occurs_free e2 \subset (FromList xs :|: (f |: Γ2)) ->
     V i (CTag W l (CVfun f ρ1 xs e1)) (AT.Tag w (AT.Vfun f ρ2 xs e2)).
 Proof.
-  unfold well_annotated.
   intros HW He i.
   induction i; simpl; intros; auto;
     repeat (split; auto);
