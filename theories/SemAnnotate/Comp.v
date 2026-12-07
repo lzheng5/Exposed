@@ -8,8 +8,8 @@ From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util RelComp.
 From LambdaANF Require Import ANF.
-From SemAnnotate Require Import LabeledANF Label WebAssignANF Rewrite CFAComp.
-From SemAnnotate Require SimpleCFAComp kCFAComp.
+From SemAnnotate Require Import LabeledANF Label WebAssignANF Rewrite AnnotateComp.
+From SemAnnotate Require SimpleAnnotateComp kCFAAnnotateComp.
 From LambdaWeb Require Import ANF.
 
 (* Compositionality of The Analysis Pipeline *)
@@ -20,11 +20,11 @@ Module AL := LabeledANF.
 Module R := Rewrite.
 Module AT := LambdaWeb.ANF.
 
-(* The pipeline, parameterized by its CFA component `C` (an analysis followed
-   by the web assignment it justifies, see `CFAComp`):
+(* The pipeline, parameterized by its annotator `C` (an analysis followed
+   by the web assignment it justifies, see `AnnotateComp`):
 
      LambdaANF --L--> LabeledANF --C--> WebAssignANF --R--> LambdaWeb *)
-Module Pipeline (C : CFA_COMP).
+Module Pipeline (C : ANNOTATE_COMP).
 
 Section Comp.
 
@@ -32,7 +32,7 @@ Section Comp.
                                     (Cross C.trans_correct_top
                                        R.trans_correct_top).
 
-  (* The relations are parameterized by the context `c` of the CFA component
+  (* The relations are parameterized by the context `c` of the annotator
      (the analysis context and the web map context), as the middle of the
      pipeline works on colored objects. *)
   Definition V c :=
@@ -164,7 +164,7 @@ Section Adequacy.
     intros ρ1 ρ2 [ρ1' [HGL [ρ2' [HGC HGR]]]] j1 r1 Hstep.
     edestruct (L.adequacy e e3) as [j1' [r1' [HLstep HRL]]]; eauto.
 
-    (* the CFA component, on the free variables of the labeled program *)
+    (* the annotator, on the free variables of the labeled program *)
     assert (HGC' : C.G c (AL.occurs_free e3) ρ1' ρ2').
     { eapply C.G_subset; [exact HGC |].
       eapply L.trans_correct_top_subset; eauto. }
@@ -271,5 +271,5 @@ End Linking.
 End Pipeline.
 
 (* The pipeline for each analysis *)
-Module SimpleCFAPipeline := Pipeline SimpleCFAComp.CFA.
-Module kCFAPipeline := Pipeline kCFAComp.CFA.
+Module SimpleAnnotatePipeline := Pipeline SimpleAnnotateComp.Annotate.
+Module kCFAAnnotatePipeline := Pipeline kCFAAnnotateComp.Annotate.

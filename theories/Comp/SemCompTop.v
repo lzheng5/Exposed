@@ -8,8 +8,8 @@ From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util RelComp.
 From LambdaANF Require Import ANF Comp.
-From SemAnnotate Require Import CFAComp.
-From SemAnnotate Require SimpleCFAComp kCFAComp.
+From SemAnnotate Require Import AnnotateComp.
+From SemAnnotate Require SimpleAnnotateComp kCFAAnnotateComp.
 From Comp Require Import SemComp.
 From LambdaWeb Require Import UniqueExposed ANF Comp.
 From Erase Require Import Erase Comp.
@@ -36,8 +36,8 @@ Module C1 := LambdaWeb.Comp.
 
 Module EC := Erase.Comp.
 
-(* The pipeline, parameterized by its CFA component (see `SemAnnotate.CFAComp`). *)
-Module Pipeline (CC : CFA_COMP).
+(* The pipeline, parameterized by its annotator (see `SemAnnotate.AnnotateComp`). *)
+Module Pipeline (CC : ANNOTATE_COMP).
 
 Module C := SemComp.Pipeline CC.
 
@@ -45,7 +45,7 @@ Section Comp_n.
 
   Definition Top_n n m p := Cross (Cross (C.Top_n n m) Erase.trans_correct_top) (C0.Top_n p).
 
-  (* The relations are parameterized by the context `c` of the CFA component
+  (* The relations are parameterized by the context `c` of the annotator
      (its analysis context and web map context). *)
   Definition V_n c n m p :=
     Cross (Cross (C.V_n c n m) (fun v1 v2 => forall k, Erase.V k v1 v2)) (C0.V_n p).
@@ -341,5 +341,5 @@ End Linking.
 End Pipeline.
 
 (* The pipeline for each analysis *)
-Module SimpleSemCompTop := Pipeline SimpleCFAComp.CFA.
-Module kCFASemCompTop := Pipeline kCFAComp.CFA.
+Module SimpleSemCompTop := Pipeline SimpleAnnotateComp.Annotate.
+Module kCFASemCompTop := Pipeline kCFAAnnotateComp.Annotate.

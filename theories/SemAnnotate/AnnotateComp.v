@@ -9,20 +9,20 @@ From Hammer Require Import Hammer Tactics Reflect.
 From Common Require Import Util RelComp.
 From SemAnnotate Require Import LabeledANF WebAssignANF.
 
-(* The CFA Component of the Pipeline *)
+(* The Annotator of the Pipeline *)
 
 (* The middle of the pipeline: a control-flow analysis of the labeled program
    (`LabeledANF`), followed by the web assignment it justifies
    (`WebAssignANF`).  Each analysis (0CFA in `SimpleCFA` + `SimpleWebAssign`,
-   kCFA in `kCFA` + `kCFAWebAssign`) composes its two steps into a component
-   of this signature (`SimpleCFAComp`, `kCFAComp`), and `Comp` composes the
-   rest of the pipeline around any such component.
+   kCFA in `kCFA` + `kCFAWebAssign`) composes its two steps into an annotator
+   of this signature (`SimpleAnnotateComp`, `kCFAAnnotateComp`), and `Comp` composes the
+   rest of the pipeline around any such annotator.
 
    The intermediate, analysis-specific objects (analysis results, colored
-   programs and values) are hidden inside the component; only its two ends
+   programs and values) are hidden inside the annotator; only its two ends
    are visible.  The relations are indexed by a context `ctx`, which for both
    analyses pairs the analysis context `θ` with the web map context `ω`. *)
-Module Type CFA_COMP.
+Module Type ANNOTATE_COMP.
 
   Parameter ctx : Type.
 
@@ -81,4 +81,4 @@ Module Type CFA_COMP.
       trans_correct_top e2 e2' ->
       trans_correct_top (LabeledANF.link f x e1 e2) (WebAssignANF.clink x e1' e2').
 
-End CFA_COMP.
+End ANNOTATE_COMP.

@@ -69,9 +69,9 @@ theories/SemAnnotate/WebAssignANF.v
 theories/SemAnnotate/SimpleWebAssign.v
 theories/SemAnnotate/kCFAWebAssign.v
 theories/SemAnnotate/Rewrite.v
-theories/SemAnnotate/CFAComp.v
-theories/SemAnnotate/SimpleCFAComp.v
-theories/SemAnnotate/kCFAComp.v
+theories/SemAnnotate/AnnotateComp.v
+theories/SemAnnotate/SimpleAnnotateComp.v
+theories/SemAnnotate/kCFAAnnotateComp.v
 theories/SemAnnotate/Comp.v
 #theories/SemAnnotate/CompAttempt.v
 

@@ -7,13 +7,13 @@ Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Util RelComp.
-From SemAnnotate Require Import LabeledANF WebAssignANF CFAComp.
+From SemAnnotate Require Import LabeledANF WebAssignANF AnnotateComp.
 From SemAnnotate Require kCFA kCFAWebAssign.
 
-(* kCFA Component *)
+(* kCFA Annotator *)
 (* The analysis (`kCFA`) followed by the web assignment (`kCFAWebAssign`), as one
    component of the pipeline. *)
-Module CFA <: CFA_COMP.
+Module Annotate <: ANNOTATE_COMP.
 
   Module An := kCFA.
   Module Aw := kCFAWebAssign.
@@ -144,4 +144,4 @@ Module CFA <: CFA_COMP.
     - eapply Aw.preserves_linking; eauto.
   Qed.
 
-End CFA.
+End Annotate.
