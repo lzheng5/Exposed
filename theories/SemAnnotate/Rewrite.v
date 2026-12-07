@@ -491,6 +491,64 @@ Proof.
   eauto using V_mono.
 Qed.
 
+(* Constructor values *)
+Lemma V_constr W l w t vs1 vs2 i :
+  W ! l = Some w ->
+  (w \in Exposed -> Forall to_exposed vs1) ->
+  Forall2 (V i) vs1 vs2 ->
+  V i (CTag W l (CVconstr t vs1)) (AT.Tag w (AT.Vconstr t vs2)).
+Proof.
+  intros HWl Hex HV.
+  pose proof (V_wf_cval_Forall_l HV) as Hwfl.
+  pose proof (V_wf_val_Forall_r HV) as Hwfr.
+  pose proof (Forall2_length _ _ _ HV) as Hlen.
+  assert (Hex2 : w \in Exposed -> Forall exposed vs2).
+  { intros Hw. eapply V_exposed_Forall; [exact HV | exact (Hex Hw)]. }
+  destruct i as [ | i0]; simpl;
+    (split; [ eapply wf_cval_CVconstr; eauto
+            | split; [ apply AT.wf_val_Vconstr; auto
+                     | split; [ exact HWl
+                              | split; [ intros Hw; constructor; auto
+                                       | split; [ reflexivity
+                                                | split; [ exact Hlen
+                                                         | first [ exact I
+                                                                 | (eapply V_mono_Forall; [ exact HV | lia ]) ] ] ] ] ] ] ]).
+Qed.
+
+Lemma V_constr_inv {i W l t vs v2} :
+  V (S i) (CTag W l (CVconstr t vs)) v2 ->
+  exists w vs2,
+    v2 = AT.Tag w (AT.Vconstr t vs2) /\
+    W ! l = Some w /\
+    Forall2 (V i) vs vs2.
+Proof.
+  intros HV.
+  destruct v2 as [w2 vv2].
+  destruct vv2 as [f2 ρ2 xs2 e2 | t2 vs2]; simpl in HV;
+    destruct HV as [Hwfc [Hwfv [Hl [Hex HV]]]]; try contradiction.
+  destruct HV as [Heqt [Hlen HVs]]; subst.
+  exists w2, vs2.
+  split; [ reflexivity | split; [ exact Hl | exact HVs ] ].
+Qed.
+
+(* Adding a non-matching clause to a [case] on the target side *)
+Lemma bstep_fuel_case_cons_tl ex ρ x w t e cl j r vs w' t' :
+  AT.bstep_fuel ex ρ (AT.Ecase x w cl) j r ->
+  M.get x ρ = Some (AT.Tag w' (AT.Vconstr t' vs)) ->
+  t <> t' ->
+  AT.bstep_fuel ex ρ (AT.Ecase x w ((t, e) :: cl)) j r.
+Proof.
+  intros Hb Hget Hne.
+  inversion Hb as [ | e0 c r0 Hs Hex ]; subst.
+  - constructor.
+  - inversion Hs as [ | | | | | | | x1 w1 cl1 t1 e1 r1 c1 vs1 Hget1 Hfind Hbody ]; subst.
+    rewrite Hget in Hget1.
+    inversion Hget1; subst.
+    apply AT.BStepF_Step; [ | assumption ].
+    eapply AT.BStep_case; [ exact Hget | | exact Hbody ].
+    apply find_tag_tl; assumption.
+Qed.
+
 (* Compatibility Lemmas *)
 Definition trans_correct W Γ e1 e2 :=
   forall ex i ρ1 ρ2,
@@ -638,6 +696,217 @@ Proof.
   inv H1; fcrush.
 Qed.
 
+Lemma case_cons_compat W Γ x l w t e0 e1 cl0 cl1 :
+  W ! l = Some w ->
+  (x \in Γ) ->
+  trans_correct W Γ e0 e1 ->
+  trans_correct W Γ (AS.Ecase x l cl0) (AT.Ecase x w cl1) ->
+  trans_correct W Γ (AS.Ecase x l ((t, e0) :: cl0)) (AT.Ecase x w ((t, e1) :: cl1)).
+Proof.
+  intros HWl Hx He Hcl.
+  unfold trans_correct, E, E' in *.
+  intros ex i ρ1 ρ2 HG j1 r1 Hj1 Hstep.
+  inv Hstep.
+  - exists 0, AT.OOT; split; simpl; auto.
+  - match goal with [H : cbstep _ _ _ _ _ _ |- _] => rename H into Hcb end.
+    inversion Hcb as [ | | | | | | | W' x0 l0 l' w0 cl' t0 ee r c0 vs Hget Hfind HWl0 HWl' Hcont ];
+      subst.
+    assert (Hww : w0 = w) by congruence.
+    subst w0.
+    destruct i as [ | i0].
+    { exfalso; lia. }
+    destruct (G_get HG x _ Hx (AT.Free_case1 x w ((t, e1) :: cl1)) Hget) as [v2 [Hget2 HV]].
+    destruct (V_constr_inv HV) as [w2 [vs2 [Heq2 [Hl2 HVs]]]].
+    subst v2.
+    assert (Hww2 : w2 = w) by congruence.
+    subst w2.
+    inversion Hfind as [ c1 e' l1 | c1 e' l1 c2 e2 Hfind' Hne ]; subst.
+    + (* matching clause is the head *)
+      assert (HGh : G (S i0) Γ ρ1 (AT.occurs_free e1) ρ2).
+      { eapply G_subset with (Γ1 := Γ);
+          [ exact HG | apply Included_refl | apply AT.free_case_hd_subset ]. }
+      assert (Hlec : c <= S i0) by lia.
+      destruct (He ex (S i0) ρ1 ρ2 HGh c _ Hlec Hcont) as [j3 [r3 [He2 HRe]]].
+      exists (S j3), r3; split.
+      * apply AT.BStepF_Step.
+        -- eapply AT.BStep_case; eauto.
+        -- destruct ex; auto.
+           eapply R_exposed; eauto.
+      * eapply (R_mono (S i0 - c)); [ exact HRe | lia ].
+    + (* matching clause is in the tail *)
+      assert (HGt : G (S i0) Γ ρ1 (AT.occurs_free (AT.Ecase x w cl1)) ρ2).
+      { eapply G_subset with (Γ1 := Γ);
+          [ exact HG | apply Included_refl | apply AT.free_case_tl_subset ]. }
+      assert (Htail : cbstep_fuel W ex ρ1 (AS.Ecase x l cl0) (S c) r1).
+      { apply CbstepF_Step.
+        - eapply Cbstep_case; eauto.
+        - assumption. }
+      destruct (Hcl ex (S i0) ρ1 ρ2 HGt (S c) r1 Hj1 Htail) as [j3 [r3 [Hcl2 HRc]]].
+      exists j3, r3; split.
+      * eapply bstep_fuel_case_cons_tl; [ exact Hcl2 | exact Hget2 | exact Hne ].
+      * exact HRc.
+Qed.
+
+Lemma proj_compat W Γ k0 k1 x y n l w :
+  W ! l = Some w ->
+  (y \in Γ) ->
+  trans_correct W (x |: Γ) k0 k1 ->
+  trans_correct W Γ (AS.Eproj x l n y k0) (AT.Eproj x w n y k1).
+Proof.
+  intros HWl Hy Hk.
+  unfold trans_correct, E, E' in *.
+  intros ex i ρ1 ρ2 HG j1 r1 Hj1 Hstep.
+  inv Hstep.
+  - exists 0, AT.OOT; split; simpl; auto.
+  - match goal with [H : cbstep _ _ _ _ _ _ |- _] => rename H into Hcb end.
+    inversion Hcb as [ | | | | | | W' x0 l0 l' w0 t0 n0 y0 kk c0 r v vs Hget Hnth HWl0 HWl' Hcont | ];
+      subst.
+    assert (Hww : w0 = w) by congruence.
+    subst w0.
+    destruct i as [ | i0].
+    { exfalso; lia. }
+    destruct (G_get HG y _ Hy (AT.Free_proj1 y x w n k1) Hget) as [v2 [Hget2 HV]].
+    destruct (V_constr_inv HV) as [w2 [vs2 [Heq2 [Hl2 HVs]]]].
+    subst v2.
+    assert (Hww2 : w2 = w) by congruence.
+    subst w2.
+    destruct (Forall2_nth_error Hnth HVs) as [v' [Hnth2 HVv]].
+    assert (HG0 : G i0 Γ ρ1 (AT.occurs_free (AT.Eproj x w n y k1)) ρ2).
+    { eapply (G_mono (S i0) i0); [ exact HG | lia ]. }
+    assert (HGk : G i0 (x |: Γ) (M.set x v ρ1) (AT.occurs_free k1) (M.set x v' ρ2)).
+    { eapply G_subset with (Γ1 := x |: Γ) (Γ2 := x |: AT.occurs_free (AT.Eproj x w n y k1));
+        [ exact (G_set HG0 HVv) | apply Included_refl | apply AT.free_proj_k_subset ]. }
+    assert (Hlec : c <= i0) by lia.
+    destruct (Hk ex i0 _ _ HGk c _ Hlec Hcont) as [j3 [r3 [Hk2 HRk]]].
+    exists (S j3), r3; split.
+    + apply AT.BStepF_Step.
+      * eapply AT.BStep_proj; eauto.
+      * destruct ex; auto.
+        eapply R_exposed; eauto.
+    + eapply (R_mono (i0 - c)); [ exact HRk | lia ].
+Qed.
+
+Lemma constr_compat W Γ k0 k1 x t xs l w :
+  W ! l = Some w ->
+  (FromList xs \subset Γ) ->
+  trans_correct W (x |: Γ) k0 k1 ->
+  trans_correct W Γ (AS.Econstr x l t xs k0) (AT.Econstr x w t xs k1).
+Proof.
+  intros HWl Hxs Hk.
+  unfold trans_correct, E, E' in *.
+  intros ex i ρ1 ρ2 HG j1 r1 Hj1 Hstep.
+  inv Hstep.
+  - exists 0, AT.OOT; split; simpl; auto.
+  - match goal with [H : cbstep _ _ _ _ _ _ |- _] => rename H into Hcb end.
+    inversion Hcb as [ | | | | | x0 l0 w0 t0 xs0 kk r vs c0 Hgl HWl0 Hexv Hcont | | ];
+      subst.
+    assert (Hww : w0 = w) by congruence.
+    subst w0.
+    destruct (G_get_list HG xs vs Hxs (AT.free_constr_xs_subset x w t xs k1) Hgl)
+      as [vs2 [Hgl2 HVs]].
+    assert (Hexv2 : w \in Exposed -> Forall exposed vs2).
+    { intros Hw. eapply V_exposed_Forall; [ exact HVs | exact (Hexv Hw) ]. }
+    assert (HVc : V i (CTag W l (CVconstr t vs)) (AT.Tag w (AT.Vconstr t vs2))).
+    { eapply V_constr; eauto. }
+    assert (HGk : G i (x |: Γ) (M.set x (CTag W l (CVconstr t vs)) ρ1) (AT.occurs_free k1)
+                    (M.set x (AT.Tag w (AT.Vconstr t vs2)) ρ2)).
+    { eapply G_subset with (Γ1 := x |: Γ) (Γ2 := x |: AT.occurs_free (AT.Econstr x w t xs k1));
+        [ exact (G_set HG HVc) | apply Included_refl | apply AT.free_constr_k_subset ]. }
+    assert (Hlec : c <= i) by lia.
+    destruct (Hk ex i _ _ HGk c _ Hlec Hcont) as [j3 [r3 [Hk2 HRk]]].
+    exists (S j3), r3; split.
+    + apply AT.BStepF_Step.
+      * eapply AT.BStep_constr; eauto.
+      * destruct ex; auto.
+        eapply R_exposed; eauto.
+    + eapply (R_mono (i - c)); [ exact HRk | lia ].
+Qed.
+
+(* [letapp] is an [app] followed by the continuation *)
+Lemma letapp_compat W Γ k0 k1 x f xs l w :
+  W ! l = Some w ->
+  (f \in Γ) ->
+  (FromList xs \subset Γ) ->
+  trans_correct W (x |: Γ) k0 k1 ->
+  trans_correct W Γ (AS.Eletapp x f l xs k0) (AT.Eletapp x f w xs k1).
+Proof.
+  intros HWl Hf Hxs Hk.
+  pose proof (app_compat W Γ xs f l w HWl Hf Hxs) as Ha.
+  unfold trans_correct, E, E' in *.
+  intros ex i ρ1 ρ2 HG j1 r1 Hj1 Hstep.
+  assert (HGa : G i Γ ρ1 (AT.occurs_free (AT.Eapp f w xs)) ρ2).
+  { eapply G_subset with (Γ1 := Γ) (Γ2 := AT.occurs_free (AT.Eletapp x f w xs k1));
+      [ exact HG | apply Included_refl | apply AT.free_app_letapp ]. }
+  inv Hstep.
+  - exists 0, AT.OOT; split; simpl; auto.
+  - match goal with [H : cbstep _ _ _ _ _ _ |- _] => rename H into Hcb end.
+    inversion Hcb as [ | | |
+                       W' x0 f0 f' l0 l' w0 xs0 kk ρ' xs' e vs ρ'' c0 c' v r
+                         Hgf Hgl Hset HWl0 HWl' Hcal Hcont Hexv
+                     | W' x0 f0 f' l0 l' w0 xs0 kk ρ' xs' e vs ρ'' c0
+                         Hgf Hgl Hset HWl0 HWl' Hcal Hexvs
+                     | | | ];
+      subst.
+    + (* the callee returns a value *)
+      assert (Hww : w0 = w) by congruence.
+      subst w0.
+      assert (Hexv' : w \in Exposed -> Forall to_exposed vs /\ to_exposed_cres (CRes v)).
+      { intros Hw. destruct (Hexv Hw) as [Hvs Hv]. split; auto. }
+      assert (Happ : cbstep_fuel W (exposedb w) ρ1 (AS.Eapp f l xs) (S c0) (CRes v)).
+      { apply CbstepF_Step.
+        - eapply Cbstep_app; eauto.
+        - destruct (exposed_reflect w) as [Hw | Hnw].
+          + exact (proj2 (Hexv' Hw)).
+          + exact I. }
+      assert (Hle : S c0 <= i) by lia.
+      destruct (Ha (exposedb w) i ρ1 ρ2 HGa (S c0) (CRes v) Hle Happ) as [j2 [r2 [Hr1 HR]]].
+      destruct r2 as [ | v2]; unfold R, R' in HR; simpl in HR; try contradiction.
+      inversion Hr1 as [ | e2 c2 r2' Hb Hexr2 ]; subst.
+      inversion Hb as [ | | f2 f2' w2 xs2 ρ2a xs2' e2' vs2 ρ2'' c2' r2'' Hgf2 Hgl2 Hset2 Hcal2 Hexa
+                      | | | | | ];
+        subst.
+      assert (Hexa' : w \in Exposed -> Forall exposed vs2 /\ exposed v2).
+      { intros Hw. destruct (Hexa Hw) as [Hvs Hr]. split; [ exact Hvs | ].
+        inversion Hr; subst; auto. }
+      assert (HG0 : G (i - S c0) Γ ρ1 (AT.occurs_free (AT.Eletapp x f w xs k1)) ρ2).
+      { eapply (G_mono i (i - S c0)); [ exact HG | lia ]. }
+      assert (HGk : G (i - S c0) (x |: Γ) (M.set x v ρ1) (AT.occurs_free k1) (M.set x v2 ρ2)).
+      { eapply G_subset with (Γ1 := x |: Γ)
+                             (Γ2 := x |: AT.occurs_free (AT.Eletapp x f w xs k1));
+          [ exact (G_set HG0 HR) | apply Included_refl | apply AT.free_letapp_k_subset ]. }
+      assert (Hlec : c' <= i - S c0) by lia.
+      destruct (Hk ex (i - S c0) _ _ HGk c' _ Hlec Hcont) as [j3 [r3 [Hk2 HRk]]].
+      exists (S (c2 + j3)), r3; split.
+      * apply AT.BStepF_Step.
+        -- eapply AT.BStep_letapp_Res; eauto.
+        -- destruct ex; auto.
+           eapply R_exposed; eauto.
+      * eapply (R_mono (i - S c0 - c')); [ exact HRk | lia ].
+    + (* the callee runs out of fuel *)
+      assert (Hww : w0 = w) by congruence.
+      subst w0.
+      assert (Hexv' : w \in Exposed -> Forall to_exposed vs /\ to_exposed_cres COOT).
+      { intros Hw. split; auto. }
+      assert (Happ : cbstep_fuel W (exposedb w) ρ1 (AS.Eapp f l xs) (S c) COOT).
+      { apply CbstepF_Step.
+        - eapply Cbstep_app; eauto.
+        - destruct (exposed_reflect w); auto. }
+      destruct (Ha (exposedb w) i ρ1 ρ2 HGa (S c) COOT Hj1 Happ) as [j2 [r2 [Hr1 HR]]].
+      destruct r2 as [ | v2]; unfold R, R' in HR; simpl in HR; try contradiction.
+      inversion Hr1 as [ | e2 c2 r2' Hb Hexr2 ]; subst.
+      * exists 0, AT.OOT; split; [ constructor | exact I ].
+      * inversion Hb as [ | | f2 f2' w2 xs2 ρ2a xs2' e2' vs2 ρ2'' c2' r2'' Hgf2 Hgl2 Hset2 Hcal2 Hexa
+                        | | | | | ];
+          subst.
+        assert (Hexa' : w \in Exposed -> Forall exposed vs2).
+        { intros Hw. exact (proj1 (Hexa Hw)). }
+        exists (S c2), AT.OOT; split.
+        -- apply AT.BStepF_Step.
+           ++ eapply AT.BStep_letapp_OOT; eauto.
+           ++ destruct ex; auto.
+        -- exact I.
+Qed.
+
 (* Fundamental Property *)
 Lemma fundamental_property {W Γ e1 e2}:
   trans W Γ e1 e2 -> trans_correct W Γ e1 e2.
@@ -647,12 +916,12 @@ Proof.
   - eapply ret_compat; eauto.
   - eapply fun_compat; eauto.
   - eapply app_compat; eauto.
-  - admit.  (* eapply letapp_compat; eauto.*)
-  - admit. (* eapply constr_compat; eauto. *)
-  - admit. (* eapply proj_compat; eauto. *)
+  - eapply letapp_compat; eauto.
+  - eapply constr_compat; eauto.
+  - eapply proj_compat; eauto.
   - eapply case_nil_compat; eauto.
-  - admit. (* eapply case_cons_compat; eauto.*)
-Admitted.
+  - eapply case_cons_compat; eauto.
+Qed.
 
 (* Top Level *)
 
