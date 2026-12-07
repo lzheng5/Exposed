@@ -251,16 +251,17 @@ Abort.
         Here that would mean adding a "foreign closure" to each intermediate
         language, related by [V_top] and analyzed as unknown.
 
-      Patterson & Ahmed ("The Next 700 Compiler Correctness Theorems", ICFP 2019) compare these approaches. 
-      They point out that a cross-language logical relation gives separate compilation easily, 
-      but vertical compositionality is not automatic. 
-      You either compose relations, as in CompCertO and your Comp.v, or pay for transitivity, 
-      as with Pilsner or multi-language semantics.
+      Patterson & Ahmed ("The Next 700 Compiler Correctness Theorems",
+      ICFP 2019) compare these approaches. They point out that a
+      cross-language logical relation gives separate compilation
+      easily, but vertical compositionality is not automatic. You
+      either compose relations, as in CompCertO and Comp.v, or
+      pay for transitivity, as with Pilsner or multi-language semantics.
 
    4. Takeaway.
 
       The composed relation keeps the intermediate states, whereas [V_top]
       forgets them; recovering them is exactly the missing interpolation step.
-      
+
       So we keep the composed relation of `Comp.v` as the top-level
       specification rather than reusing the Annotate functor. *)
