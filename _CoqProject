@@ -66,6 +66,7 @@ theories/SemAnnotate/CFAProp.v
 theories/SemAnnotate/SimpleCFA.v
 theories/SemAnnotate/kCFA.v
 theories/SemAnnotate/WebAssignANF.v
+theories/SemAnnotate/WebStrategy.v
 theories/SemAnnotate/SimpleWebAssign.v
 theories/SemAnnotate/kCFAWebAssign.v
 theories/SemAnnotate/Rewrite.v
