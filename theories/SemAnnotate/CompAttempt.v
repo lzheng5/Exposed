@@ -190,3 +190,77 @@ Proof.
   intros i ρ1 ρ2 HG.
   (* need [P.G c (AS.occurs_free e1) ρ1 ρ2] from [G_top i ...ρ1 ρ2]: stuck. *)
 Abort.
+
+(* ------------------------------------------------------------------ *)
+(* Detailed Discussion: Non-transitivity of Cross-language Logical Relations   *)
+(* ------------------------------------------------------------------ *)
+
+(* The failure above is an instance of a well-known problem: cross-language
+   logical relations do not compose into a direct relation ("vertical
+   compositionality").
+
+   1. Where it breaks.
+
+      Take S -> T -> U with relations [~ST], [~TU], and a direct [~SU] of the
+      same shape.  The function case of each is contravariant:
+
+        f_s ~ f_u  :=  forall a_s a_u, a_s ~ a_u -> f_s a_s ~E f_u a_u
+
+      To show [~ST ; ~TU ⊆ ~SU] at function types, we are given arguments
+      [a_s ~SU a_u] and must find a middle [a_t] with [a_s ~ST a_t] and
+      [a_t ~TU a_u], i.e., we need the reverse inclusion [~SU ⊆ ~ST ; ~TU] at
+      the argument types.  So both directions are needed at once (this is
+      the [(->)] / [(<-)] dependency in [V_V_top]).
+
+      The reverse inclusion asks to back-translate arbitrary target code
+      [a_u] into the middle language, which fails when
+      - the middle language cannot express it (here: the CFA and web
+        assignment stages require the body to be the labeled source body);
+      - the middle relations require invariants [a_u] cannot provide (here:
+        analysis facts, label webs, [w = w_fun_ext (length xs)]);
+      - the relations are one-directional (here: we would need [eL ⊑ e1],
+        but only [e1 ⊑ eL] is proven).
+
+   2. Step-indexing makes it worse.
+
+      Even within a single language, step-indexed logical relations are not
+      known to be transitive directly; transitivity is usually obtained by a
+      detour through contextual approximation (soundness and completeness).
+      Across languages there is no such notion to go through.  Also, a pair
+      related at index [i] says nothing beyond [i] steps, while each stage of
+      the pipeline asks for [forall k].
+
+   3. Known ways around it.
+
+      - Take the composition as the specification.  This is what CompCertO
+        (Koenig & Shao, PLDI 2021) does with simulation conventions, and what
+        `Comp.v` does here.
+
+      - Simplify the composition by interpolation: construct the middle object
+        from the two ends.  Later CompCert work does this for memory
+        injections, which works because the middle languages share a memory
+        model.  Here the middle closure would need an analysis result and a
+        web map, which only a valid analysis of its body justifies.
+
+      - Design transitive relations, e.g., the parametric inter-language
+        simulations of Pilsner (Neis et al., ICFP 2015), at the cost of
+        considerably more machinery.
+
+      - Use a multi-language semantics (Perconti & Ahmed, ESOP 2014), where
+        every middle language can embed foreign values through boundaries.
+        Here that would mean adding a "foreign closure" to each intermediate
+        language, related by [V_top] and analyzed as unknown.
+
+      Patterson & Ahmed ("The Next 700 Compiler Correctness Theorems", ICFP 2019) compare these approaches. 
+      They point out that a cross-language logical relation gives separate compilation easily, 
+      but vertical compositionality is not automatic. 
+      You either compose relations, as in CompCertO and your Comp.v, or pay for transitivity, 
+      as with Pilsner or multi-language semantics.
+
+   4. Takeaway.
+
+      The composed relation keeps the intermediate states, whereas [V_top]
+      forgets them; recovering them is exactly the missing interpolation step.
+      
+      So we keep the composed relation of `Comp.v` as the top-level
+      specification rather than reusing the Annotate functor. *)
