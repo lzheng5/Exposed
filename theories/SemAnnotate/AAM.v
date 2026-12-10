@@ -43,14 +43,19 @@ Module Type AAM_PARAMS.
   (* Address of a variable bound in a context. *)
   Parameter alloc : var -> Ctx -> Addr.
 
+  (* Abstract binding environment: the address each variable in scope is
+     bound at.  It generalizes kCFA's [M.t acalls], where the address of [x]
+     bound in [δ] is [(x, δ)]. *)
+  Definition abenv := M.t Addr.
+
   (* [tick l δ l' β']: context entered by a call at site [l], made in context
      [δ], to a closure introduced at [l'] closing over [β'].  The unknown
      context calls us from the call site [l_top_elim]. *)
-  Parameter tick : label -> Ctx -> label -> M.t Addr -> Ctx.
+  Parameter tick : label -> Ctx -> label -> abenv -> Ctx.
 
   (* [kalloc l β δ']: continuation address for entering the body of the
      closure introduced at [l], closing over [β], in context [δ']. *)
-  Parameter kalloc : label -> M.t Addr -> Ctx -> KAddr.
+  Parameter kalloc : label -> abenv -> Ctx -> KAddr.
 
 End AAM_PARAMS.
 
@@ -60,20 +65,15 @@ Module AAM (Import P : AAM_PARAMS).
 (* Binding environments                                              *)
 (* --------------------------------------------------------------- *)
 
-(* Abstract binding environment: the address each variable in scope is bound
-   at.  It generalizes kCFA's [M.t acalls], where the address of [x] bound in
-   [δ] is [(x, δ)]. *)
-Definition abenv := M.t Addr.
-
 Definition abenv_get (β : abenv) (x : var) : option Addr := M.get x β.
 
 (* Bind [x] in context [δ]. *)
-Definition abenv_bind (x : var) (δ : Ctx) (β : abenv) : abenv :=
+Definition abenv_set (x : var) (δ : Ctx) (β : abenv) : abenv :=
   M.set x (alloc x δ) β.
 
 (* Bind every variable of [xs] in context [δ]. *)
-Definition abenv_bind_list (xs : list var) (δ : Ctx) (β : abenv) : abenv :=
-  fold_right (fun x β => abenv_bind x δ β) β xs.
+Definition abenv_set_list (xs : list var) (δ : Ctx) (β : abenv) : abenv :=
+  fold_right (fun x β => abenv_set x δ β) β xs.
 
 (* --------------------------------------------------------------- *)
 (* Abstract values                                                   *)
@@ -135,7 +135,7 @@ Definition aeval (A : analysis_result) (β : abenv) (x : var) : avals :=
 (* Calls                                                             *)
 (* --------------------------------------------------------------- *)
 
-(* [acall A l δ β xs av R]: a call at site [l], made in context [δ] with the
+(* [aapply_one A l δ β xs av R]: a call at site [l], made in context [δ] with the
    arguments [xs] read in [β], to the (known) callee [av], whose results
    flow into [R].  The callee is entered in [δ' = tick l δ l' β']:
      - [δ'] is recorded as an entry context of [l'], so that the body is
@@ -146,7 +146,7 @@ Definition aeval (A : analysis_result) (β : abenv) (x : var) : avals :=
    Only callees of the call's arity are constrained: a call of any other
    arity gets stuck. This single definition replaces the four copies of the
    same conjunction in kCFA. *)
-Definition acall (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
+Definition aapply_one (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
            (xs : list var) (av : aval) (R : avals) : Prop :=
   match av with
   | AVfun l' f' β' xs' e' =>
@@ -163,13 +163,39 @@ Definition acall (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
    unknown, the arguments escape, the result is unknown, and -- since [AVtop]
    also stands for our own escaped closures -- each of them may be the
    callee. *)
-Definition acalls (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
+Definition aapply (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
            (f : var) (xs : list var) (R : avals) : Prop :=
-  (forall av, (av \in aeval A β f) -> acall A l δ β xs av R) /\
+  (forall av, (av \in aeval A β f) -> aapply_one A l δ β xs av R) /\
     ((AVtop \in aeval A β f) ->
      Forall (fun x => aeval A β x \subset ai_esc A) xs /\
        (AVtop \in R) /\
-       (forall av, (av \in ai_esc A) -> acall A l δ β xs av R)).
+       (forall av, (av \in ai_esc A) -> aapply_one A l δ β xs av R)).
+
+(* --------------------------------------------------------------- *)
+(* Projections                                                       *)
+(* --------------------------------------------------------------- *)
+
+(* [aproj_one A n av T]: projecting the [n]th field out of the (known) value
+   [av] flows into [T].  Only a constructor with an [n]th field is
+   constrained: the field is read at its address. *)
+Definition aproj_one (A : analysis_result) (n : nat) (av : aval) (T : avals) : Prop :=
+  match av with
+  | AVconstr _ _ as_ =>
+      forall a, nth_error as_ n = Some a -> ai_str A a \subset T
+  | _ => True
+  end.
+
+(* The projection [Eproj x l n y k] reads the [n]th field of everything that
+   reaches [y], and the result flows into [T] (the value set of [x]).  If
+   that includes the unknown, the field is unknown, and -- since [AVtop] also
+   stands for our own escaped constructors -- each of them may be the
+   projected value. *)
+Definition aproj (A : analysis_result) (β : abenv) (n : nat) (y : var)
+           (T : avals) : Prop :=
+  (forall av, (av \in aeval A β y) -> aproj_one A n av T) /\
+    ((AVtop \in aeval A β y) ->
+     (AVtop \in T) /\
+       (forall av, (av \in ai_esc A) -> aproj_one A n av T)).
 
 (* --------------------------------------------------------------- *)
 (* Escape                                                            *)
@@ -230,23 +256,23 @@ Inductive acheck (A : analysis_result) : Ctx -> abenv -> exp -> avals -> Prop :=
        continuation address of that entry *)
     (forall δ',
         (δ' \in ai_ctx A l) ->
-        acheck A δ' (abenv_bind_list xs δ' (abenv_bind f δ' β)) e
+        acheck A δ' (abenv_set_list xs δ' (abenv_set f δ' β)) e
                (ai_ret A (kalloc l β δ'))) ->
-    acheck A δ (abenv_bind f δ β) k R ->
+    acheck A δ (abenv_set f δ β) k R ->
     acheck A δ β (Efun f l xs e k) R
 
 | Acheck_app :
   forall {δ β f l xs R},
     aelim_fun_int A β f l ->
-    acalls A l δ β f xs R ->
+    aapply A l δ β f xs R ->
     acheck A δ β (Eapp f l xs) R
 
 | Acheck_letapp :
   forall {δ β x f l xs k R},
     aelim_fun_int A β f l ->
     (* the result is bound at [x] in the caller's context *)
-    acalls A l δ β f xs (ai_str A (alloc x δ)) ->
-    acheck A δ (abenv_bind x δ β) k R ->
+    aapply A l δ β f xs (ai_str A (alloc x δ)) ->
+    acheck A δ (abenv_set x δ β) k R ->
     acheck A δ β (Eletapp x f l xs k) R
 
 | Acheck_constr :
@@ -254,26 +280,15 @@ Inductive acheck (A : analysis_result) : Ctx -> abenv -> exp -> avals -> Prop :=
     (* the constructor introduced here points to the addresses of its fields *)
     (forall as_, get_list ys β = Some as_ ->
                  AVconstr l t as_ \in ai_str A (alloc x δ)) ->
-    acheck A δ (abenv_bind x δ β) k R ->
+    acheck A δ (abenv_set x δ β) k R ->
     acheck A δ β (Econstr x l t ys k) R
 
 | Acheck_proj :
   forall {δ β x l n y k R},
     aelim_constr_int A β y l ->
-    (* internal constructor: its [n]th field flows into [x] *)
-    (forall l' t as_ a,
-        (AVconstr l' t as_ \in aeval A β y) ->
-        nth_error as_ n = Some a ->
-        ai_str A a \subset ai_str A (alloc x δ)) ->
-    (* unknown constructor: the field is unknown, or the [n]th field of any of
-       our escaped constructors *)
-    ((AVtop \in aeval A β y) ->
-       (AVtop \in ai_str A (alloc x δ)) /\
-         (forall l' t as_ a,
-             (AVconstr l' t as_ \in ai_esc A) ->
-             nth_error as_ n = Some a ->
-             ai_str A a \subset ai_str A (alloc x δ))) ->
-    acheck A δ (abenv_bind x δ β) k R ->
+    (* the [n]th field flows into [x] *)
+    aproj A β n y (ai_str A (alloc x δ)) ->
+    acheck A δ (abenv_set x δ β) k R ->
     acheck A δ β (Eproj x l n y k) R
 
 | Acheck_case_nil :
@@ -303,8 +318,9 @@ Module ZeroCFAParams <: AAM_PARAMS.
   Definition Addr := var.
   Definition KAddr := label.
   Definition alloc (x : var) (_ : Ctx) : Addr := x.
-  Definition tick (_ : label) (_ : Ctx) (_ : label) (_ : M.t Addr) : Ctx := tt.
-  Definition kalloc (l : label) (_ : M.t Addr) (_ : Ctx) : KAddr := l.
+  Definition abenv := M.t Addr.
+  Definition tick (_ : label) (_ : Ctx) (_ : label) (_ : abenv) : Ctx := tt.
+  Definition kalloc (l : label) (_ : abenv) (_ : Ctx) : KAddr := l.
 End ZeroCFAParams.
 
 (* kCFA, as in kCFA.v: the context is the truncated call string, a variable
@@ -318,9 +334,10 @@ Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
   Definition Addr := (var * Ctx)%type.
   Definition KAddr := (label * Ctx)%type.
   Definition alloc (x : var) (δ : Ctx) : Addr := (x, δ).
-  Definition tick (l : label) (δ : Ctx) (_ : label) (_ : M.t Addr) : Ctx :=
+  Definition abenv := M.t Addr.
+  Definition tick (l : label) (δ : Ctx) (_ : label) (_ : abenv) : Ctx :=
     firstn K.k (l :: δ).
-  Definition kalloc (l : label) (_ : M.t Addr) (δ' : Ctx) : KAddr := (l, δ').
+  Definition kalloc (l : label) (_ : abenv) (δ' : Ctx) : KAddr := (l, δ').
 End KCFAParams.
 
 (* kCFA with "pushdown for free" continuation addresses (Gilray et al.,
@@ -330,9 +347,10 @@ End KCFAParams.
 Module KCFAP4FParams (K : KPARAM) <: AAM_PARAMS.
   Definition Ctx := list label.
   Definition Addr := (var * Ctx)%type.
-  Definition KAddr := (label * M.t Addr * Ctx)%type.
+  Definition abenv := M.t Addr.
+  Definition KAddr := (label * abenv * Ctx)%type.
   Definition alloc (x : var) (δ : Ctx) : Addr := (x, δ).
-  Definition tick (l : label) (δ : Ctx) (_ : label) (_ : M.t Addr) : Ctx :=
+  Definition tick (l : label) (δ : Ctx) (_ : label) (_ : abenv) : Ctx :=
     firstn K.k (l :: δ).
-  Definition kalloc (l : label) (β : M.t Addr) (δ' : Ctx) : KAddr := (l, β, δ').
+  Definition kalloc (l : label) (β : abenv) (δ' : Ctx) : KAddr := (l, β, δ').
 End KCFAP4FParams.
