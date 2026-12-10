@@ -15,13 +15,28 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
 (* The knobs of the abstract machine                                 *)
 (* --------------------------------------------------------------- *)
 
+(* The abstract call site of a colored call site, as seen from the unit
+   wearing color `c`: one of our call sites is itself, a foreign call site is
+   `l_top_elim`. *)
+Definition aclabel_of (c : color) (cl : clabel) : label :=
+  let (c', l) := cl in if Nat.eq_dec c' c then l else l_top_elim.
+
 (* Following "Abstracting Abstract Machines", an analysis is fixed by:
-     - [time]  : abstract time (the context a piece of code runs in);
+     - [atime] : abstract time (the context a piece of code runs in);
      - [addr]  : abstract value addresses, and [alloc] choosing one for a
                  variable bound in a given context;
-     - [tick]  : the context a callee is entered in;
+     - [atick] : the context a callee is entered in;
      - [kaddr] : abstract continuation addresses, and [kalloc] choosing one
-                 for the entry of a callee.
+                 for the entry of a callee;
+     - [time], [tick] : concrete time and how a call advances it;
+     - [atime_of] : the abstraction of concrete time, which must commute with
+                 ticking ([atime_of_tick]).
+
+   The concrete semantics binds variables in environments, not in a store, so
+   concrete time is never used to allocate: it is ghost state, carried only to
+   name the abstract context each body runs in.  An instance is free to pick
+   any concrete time that its abstraction can be computed from (e.g. the full,
+   untruncated call string for kCFA).
 
    Because the checking semantics is big-step, the continuation of a call is
    never reified: at a call site it is simply the result set [R] (or the
@@ -36,26 +51,44 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
    finiteness, hence computability, of the analysis). *)
 Module Type AAM_PARAMS.
 
-  Parameter time : Type.
+  Parameter atime : Type.
   Parameter addr : Type.
   Parameter kaddr : Type.
 
   (* Address of a variable bound in a context. *)
-  Parameter alloc : var -> time -> addr.
+  Parameter alloc : var -> atime -> addr.
 
   (* Abstract binding environment: the address each variable in scope is
      bound at.  It generalizes kCFA's [M.t acalls], where the address of [x]
      bound in [δ] is [(x, δ)]. *)
   Definition abenv := M.t addr.
 
-  (* [tick l δ l' β']: context entered by a call at site [l], made in context
+  (* [atick l δ l' β']: context entered by a call at site [l], made in context
      [δ], to a closure introduced at [l'] closing over [β'].  The unknown
      context calls us from the call site [l_top_elim]. *)
-  Parameter tick : label -> time -> label -> abenv -> time.
+  Parameter atick : label -> atime -> label -> abenv -> atime.
 
   (* [kalloc l β δ']: continuation address for entering the body of the
      closure introduced at [l], closing over [β], in context [δ']. *)
-  Parameter kalloc : label -> abenv -> time -> kaddr.
+  Parameter kalloc : label -> abenv -> atime -> kaddr.
+
+  (* Concrete time. *)
+  Parameter time : Type.
+
+  (* [tick cl δ l' β']: concrete time after a call at the colored site [cl],
+     made at time [δ], to a closure introduced at [l'] closing over [β']. *)
+  Parameter tick : clabel -> time -> label -> abenv -> time.
+
+  (* [atime_of c δ]: the abstract context of concrete time [δ], as seen from
+     the unit wearing color [c]. *)
+  Parameter atime_of : color -> time -> atime.
+
+  (* Abstraction commutes with ticking.  As seen from [c], a call at one of
+     its own sites [(c, l)] ticks at [l], and a foreign call ticks at
+     [l_top_elim]. *)
+  Axiom atime_of_tick :
+    forall c cl δ l' β',
+      atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
 
 End AAM_PARAMS.
 
@@ -68,11 +101,11 @@ Module AAM (Import P : AAM_PARAMS).
 Definition abenv_get (β : abenv) (x : var) : option addr := M.get x β.
 
 (* Bind [x] in context [δ]. *)
-Definition abenv_set (x : var) (δ : time) (β : abenv) : abenv :=
+Definition abenv_set (x : var) (δ : atime) (β : abenv) : abenv :=
   M.set x (alloc x δ) β.
 
 (* Bind every variable of [xs] in context [δ]. *)
-Definition abenv_set_list (xs : list var) (δ : time) (β : abenv) : abenv :=
+Definition abenv_set_list (xs : list var) (δ : atime) (β : abenv) : abenv :=
   fold_right (fun x β => abenv_set x δ β) β xs.
 
 (* --------------------------------------------------------------- *)
@@ -111,7 +144,7 @@ Definition astore := addr -> avals.
 Definition aret := kaddr -> avals.
 
 (* Entry contexts, keyed by the closure's introduction label. *)
-Definition actx := label -> Ensemble time.
+Definition actx := label -> Ensemble atime.
 
 (* --------------------------------------------------------------- *)
 (* The analysis result                                             *)
@@ -136,7 +169,7 @@ Definition aeval (A : analysis_result) (β : abenv) (x : var) : avals :=
 
 (* [aapply_one A l δ β xs av R]: a call at site [l], made in context [δ] with the
    arguments [xs] read in [β], to the (known) callee [av], whose results
-   flow into [R].  The callee is entered in [δ' = tick l δ l' β']:
+   flow into [R].  The callee is entered in [δ' = atick l δ l' β']:
      - [δ'] is recorded as an entry context of [l'], so that the body is
        analysed in it (see [Acheck_fun]);
      - the closure is bound to its own name, and each argument to its
@@ -145,12 +178,12 @@ Definition aeval (A : analysis_result) (β : abenv) (x : var) : avals :=
    Only callees of the call's arity are constrained: a call of any other
    arity gets stuck. This single definition replaces the four copies of the
    same conjunction in kCFA. *)
-Definition aapply_one (A : analysis_result) (l : label) (δ : time) (β : abenv)
+Definition aapply_one (A : analysis_result) (l : label) (δ : atime) (β : abenv)
            (xs : list var) (av : aval) (R : avals) : Prop :=
   match av with
   | AVfun l' f' β' xs' e' =>
       length xs = length xs' ->
-      let δ' := tick l δ l' β' in
+      let δ' := atick l δ l' β' in
       (δ' \in ai_ctx A l') /\
       (av \in ai_str A (alloc f' δ')) /\
       Forall2 (fun x x' => aeval A β x \subset ai_str A (alloc x' δ')) xs xs' /\
@@ -162,7 +195,7 @@ Definition aapply_one (A : analysis_result) (l : label) (δ : time) (β : abenv)
    unknown, the arguments escape, the result is unknown, and -- since [AVtop]
    also stands for our own escaped closures -- each of them may be the
    callee. *)
-Definition aapply (A : analysis_result) (l : label) (δ : time) (β : abenv)
+Definition aapply (A : analysis_result) (l : label) (δ : atime) (β : abenv)
            (f : var) (xs : list var) (R : avals) : Prop :=
   (forall av, (av \in aeval A β f) -> aapply_one A l δ β xs av R) /\
     ((AVtop \in aeval A β f) ->
@@ -209,7 +242,7 @@ Definition escapes_ok (A : analysis_result) : Prop :=
     (forall l β f xs e,
         (AVfun l f β xs e \in ai_esc A) ->
         forall δ,
-          let δ' := tick l_top_elim δ l β in
+          let δ' := atick l_top_elim δ l β in
           (δ' \in ai_ctx A l) /\
           (AVfun l f β xs e \in ai_str A (alloc f δ')) /\
           (forall x, List.In x xs -> AVtop \in ai_str A (alloc x δ')) /\
@@ -240,7 +273,7 @@ Definition aelim_constr_int (A : analysis_result) (β : abenv) (y : var) (l : la
 (* [acheck A δ β e R]: [A] is acceptable for [e], run in context [δ] with the
    variables in scope bound at the addresses given by [β], and [R]
    over-approximates the values [e] may return. *)
-Inductive acheck (A : analysis_result) : time -> abenv -> exp -> avals -> Prop :=
+Inductive acheck (A : analysis_result) : atime -> abenv -> exp -> avals -> Prop :=
 | Acheck_ret :
   forall {δ β x R},
     (aeval A β x \subset R) ->
@@ -319,7 +352,7 @@ Hint Constructors ctag : core.
    Note a tag belongs to a value, but a binding context belongs to a binding.
    The same value can be bound in several places at once:
    - at (x, δ) in the caller and
-   - at (x', tpush l δ) in the callee.
+   - at (x', atick l δ l' β') in the callee.
    No single per-value β can describe both.
    Likewise, a constructor records the addresses `avs` its fields were bound
    at, next to the field values themselves; this pins down the abstract value
@@ -570,32 +603,58 @@ End AAM.
 
 (* 0CFA: one context, one address per variable, one return set per lambda.
    (The constructor domain is the field-sensitive one above, so this is
-   slightly more precise than SimpleCFA.v on projections.) *)
+   slightly more precise than SimpleCFA.v on projections.)  The abstraction
+   forgets time entirely, so no concrete time needs to be kept either. *)
 Module ZeroCFAParams <: AAM_PARAMS.
-  Definition time := unit.
+  Definition atime := unit.
   Definition addr := var.
   Definition kaddr := label.
-  Definition alloc (x : var) (_ : time) : addr := x.
+  Definition alloc (x : var) (_ : atime) : addr := x.
   Definition abenv := M.t addr.
-  Definition tick (_ : label) (_ : time) (_ : label) (_ : abenv) : time := tt.
-  Definition kalloc (l : label) (_ : abenv) (_ : time) : kaddr := l.
+  Definition atick (_ : label) (_ : atime) (_ : label) (_ : abenv) : atime := tt.
+  Definition kalloc (l : label) (_ : abenv) (_ : atime) : kaddr := l.
+  Definition time := unit.
+  Definition tick (_ : clabel) (_ : time) (_ : label) (_ : abenv) : time := tt.
+  Definition atime_of (_ : color) (_ : time) : atime := tt.
+  Lemma atime_of_tick c cl δ l' β' :
+    atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+  Proof. reflexivity. Qed.
 End ZeroCFAParams.
 
 (* kCFA, as in kCFA.v: the context is the truncated call string, a variable
-   bound in [δ] lives at [(x, δ)], and returns are keyed by [(l, δ')]. *)
+   bound in [δ] lives at [(x, δ)], and returns are keyed by [(l, δ')].
+   Concrete time is the full, untruncated call string ([calls] in kCFA.v),
+   and its abstraction ([acalls_of] in kCFA.v) keeps its [k] most recent call
+   sites, as seen from the unit. *)
 Module Type KPARAM.
   Parameter k : nat.
 End KPARAM.
 
+(* Abstracting commutes with pushing a call site, for every [k]. *)
+Lemma firstn_map_cons {A B} (f : A -> B) n a xs :
+  firstn n (map f (a :: xs)) = firstn n (f a :: firstn n (map f xs)).
+Proof.
+  destruct n as [| n]; [reflexivity |].
+  rewrite map_cons, !firstn_cons, firstn_firstn, Nat.min_l by lia.
+  reflexivity.
+Qed.
+
 Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
-  Definition time := list label.
-  Definition addr := (var * time)%type.
-  Definition kaddr := (label * time)%type.
-  Definition alloc (x : var) (δ : time) : addr := (x, δ).
+  Definition atime := list label.
+  Definition addr := (var * atime)%type.
+  Definition kaddr := (label * atime)%type.
+  Definition alloc (x : var) (δ : atime) : addr := (x, δ).
   Definition abenv := M.t addr.
-  Definition tick (l : label) (δ : time) (_ : label) (_ : abenv) : time :=
+  Definition atick (l : label) (δ : atime) (_ : label) (_ : abenv) : atime :=
     firstn K.k (l :: δ).
-  Definition kalloc (l : label) (_ : abenv) (δ' : time) : kaddr := (l, δ').
+  Definition kalloc (l : label) (_ : abenv) (δ' : atime) : kaddr := (l, δ').
+  Definition time := list clabel.
+  Definition tick (cl : clabel) (δ : time) (_ : label) (_ : abenv) : time := cl :: δ.
+  Definition atime_of (c : color) (δ : time) : atime :=
+    firstn K.k (map (aclabel_of c) δ).
+  Lemma atime_of_tick c cl δ l' β' :
+    atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+  Proof. apply firstn_map_cons. Qed.
 End KCFAParams.
 
 (* kCFA with "pushdown for free" continuation addresses (Gilray et al.,
@@ -603,12 +662,19 @@ End KCFAParams.
    (callee, closure environment, entry context), so two closures of the same
    lambda entered in the same context no longer share a return set. *)
 Module KCFAP4FParams (K : KPARAM) <: AAM_PARAMS.
-  Definition time := list label.
-  Definition addr := (var * time)%type.
+  Definition atime := list label.
+  Definition addr := (var * atime)%type.
   Definition abenv := M.t addr.
-  Definition kaddr := (label * abenv * time)%type.
-  Definition alloc (x : var) (δ : time) : addr := (x, δ).
-  Definition tick (l : label) (δ : time) (_ : label) (_ : abenv) : time :=
+  Definition kaddr := (label * abenv * atime)%type.
+  Definition alloc (x : var) (δ : atime) : addr := (x, δ).
+  Definition atick (l : label) (δ : atime) (_ : label) (_ : abenv) : atime :=
     firstn K.k (l :: δ).
-  Definition kalloc (l : label) (β : abenv) (δ' : time) : kaddr := (l, β, δ').
+  Definition kalloc (l : label) (β : abenv) (δ' : atime) : kaddr := (l, β, δ').
+  Definition time := list clabel.
+  Definition tick (cl : clabel) (δ : time) (_ : label) (_ : abenv) : time := cl :: δ.
+  Definition atime_of (c : color) (δ : time) : atime :=
+    firstn K.k (map (aclabel_of c) δ).
+  Lemma atime_of_tick c cl δ l' β' :
+    atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+  Proof. apply firstn_map_cons. Qed.
 End KCFAP4FParams.
