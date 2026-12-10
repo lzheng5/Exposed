@@ -104,11 +104,10 @@ Definition label_of (av : aval) : label :=
   | AVconstr l _ _ => l
   end.
 
-(* The (widened, global) value store. *)
+(* The widened global value store. *)
 Definition astore := addr -> avals.
 
-(* The return store: what may be returned to a continuation stored at a
-   continuation address. *)
+(* The return / continuation store: what may be returned to a continuation stored at a continuation address. *)
 Definition aret := kaddr -> avals.
 
 (* Entry contexts, keyed by the closure's introduction label. *)
@@ -190,8 +189,7 @@ Definition aproj_one (A : analysis_result) (n : nat) (av : aval) (T : avals) : P
    that includes the unknown, the field is unknown, and -- since [AVtop] also
    stands for our own escaped constructors -- each of them may be the
    projected value. *)
-Definition aproj (A : analysis_result) (β : abenv) (n : nat) (y : var)
-           (T : avals) : Prop :=
+Definition aproj (A : analysis_result) (β : abenv) (n : nat) (y : var) (T : avals) : Prop :=
   (forall av, (av \in aeval A β y) -> aproj_one A n av T) /\
     ((AVtop \in aeval A β y) ->
      (AVtop \in T) /\
