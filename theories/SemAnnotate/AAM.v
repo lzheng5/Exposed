@@ -16,11 +16,11 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
 (* --------------------------------------------------------------- *)
 
 (* Following "Abstracting Abstract Machines", an analysis is fixed by:
-     - [Ctx]   : abstract time (the context a piece of code runs in);
-     - [Addr]  : abstract value addresses, and [alloc] choosing one for a
+     - [time]  : abstract time (the context a piece of code runs in);
+     - [addr]  : abstract value addresses, and [alloc] choosing one for a
                  variable bound in a given context;
      - [tick]  : the context a callee is entered in;
-     - [KAddr] : abstract continuation addresses, and [kalloc] choosing one
+     - [kaddr] : abstract continuation addresses, and [kalloc] choosing one
                  for the entry of a callee.
 
    Because the checking semantics is big-step, the continuation of a call is
@@ -36,26 +36,26 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
    finiteness, hence computability, of the analysis). *)
 Module Type AAM_PARAMS.
 
-  Parameter Ctx : Type.
-  Parameter Addr : Type.
-  Parameter KAddr : Type.
+  Parameter time : Type.
+  Parameter addr : Type.
+  Parameter kaddr : Type.
 
   (* Address of a variable bound in a context. *)
-  Parameter alloc : var -> Ctx -> Addr.
+  Parameter alloc : var -> time -> addr.
 
   (* Abstract binding environment: the address each variable in scope is
      bound at.  It generalizes kCFA's [M.t acalls], where the address of [x]
      bound in [δ] is [(x, δ)]. *)
-  Definition abenv := M.t Addr.
+  Definition abenv := M.t addr.
 
   (* [tick l δ l' β']: context entered by a call at site [l], made in context
      [δ], to a closure introduced at [l'] closing over [β'].  The unknown
      context calls us from the call site [l_top_elim]. *)
-  Parameter tick : label -> Ctx -> label -> abenv -> Ctx.
+  Parameter tick : label -> time -> label -> abenv -> time.
 
   (* [kalloc l β δ']: continuation address for entering the body of the
      closure introduced at [l], closing over [β], in context [δ']. *)
-  Parameter kalloc : label -> abenv -> Ctx -> KAddr.
+  Parameter kalloc : label -> abenv -> time -> kaddr.
 
 End AAM_PARAMS.
 
@@ -65,14 +65,14 @@ Module AAM (Import P : AAM_PARAMS).
 (* Binding environments                                              *)
 (* --------------------------------------------------------------- *)
 
-Definition abenv_get (β : abenv) (x : var) : option Addr := M.get x β.
+Definition abenv_get (β : abenv) (x : var) : option addr := M.get x β.
 
 (* Bind [x] in context [δ]. *)
-Definition abenv_set (x : var) (δ : Ctx) (β : abenv) : abenv :=
+Definition abenv_set (x : var) (δ : time) (β : abenv) : abenv :=
   M.set x (alloc x δ) β.
 
 (* Bind every variable of [xs] in context [δ]. *)
-Definition abenv_set_list (xs : list var) (δ : Ctx) (β : abenv) : abenv :=
+Definition abenv_set_list (xs : list var) (δ : time) (β : abenv) : abenv :=
   fold_right (fun x β => abenv_set x δ β) β xs.
 
 (* --------------------------------------------------------------- *)
@@ -87,13 +87,13 @@ Definition abenv_set_list (xs : list var) (δ : Ctx) (β : abenv) : abenv :=
        bound at an address, so the constructor simply points to those
        addresses, exactly as a closure points to its free variables through
        [β].  This replaces the per-site field set [ai_fld] of 0CFA/kCFA, and
-       is field-sensitive.  The domain stays finite as long as [Addr] is;
+       is field-sensitive.  The domain stays finite as long as [addr] is;
      - [AVtop] is the single abstract value standing for everything unknown.
        Its introduction label is [l_top_intro]. *)
 Inductive aval : Type :=
 | AVtop : aval
 | AVfun : label -> var -> abenv -> list var -> exp -> aval
-| AVconstr : label -> ctor_tag -> list Addr -> aval.
+| AVconstr : label -> ctor_tag -> list addr -> aval.
 
 Definition avals := Ensemble aval.
 
@@ -105,14 +105,14 @@ Definition label_of (av : aval) : label :=
   end.
 
 (* The (widened, global) value store. *)
-Definition astore := Addr -> avals.
+Definition astore := addr -> avals.
 
 (* The return store: what may be returned to a continuation stored at a
    continuation address. *)
-Definition aret := KAddr -> avals.
+Definition aret := kaddr -> avals.
 
 (* Entry contexts, keyed by the closure's introduction label. *)
-Definition actx := label -> Ensemble Ctx.
+Definition actx := label -> Ensemble time.
 
 (* --------------------------------------------------------------- *)
 (* The analysis result                                             *)
@@ -146,7 +146,7 @@ Definition aeval (A : analysis_result) (β : abenv) (x : var) : avals :=
    Only callees of the call's arity are constrained: a call of any other
    arity gets stuck. This single definition replaces the four copies of the
    same conjunction in kCFA. *)
-Definition aapply_one (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
+Definition aapply_one (A : analysis_result) (l : label) (δ : time) (β : abenv)
            (xs : list var) (av : aval) (R : avals) : Prop :=
   match av with
   | AVfun l' f' β' xs' e' =>
@@ -163,7 +163,7 @@ Definition aapply_one (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
    unknown, the arguments escape, the result is unknown, and -- since [AVtop]
    also stands for our own escaped closures -- each of them may be the
    callee. *)
-Definition aapply (A : analysis_result) (l : label) (δ : Ctx) (β : abenv)
+Definition aapply (A : analysis_result) (l : label) (δ : time) (β : abenv)
            (f : var) (xs : list var) (R : avals) : Prop :=
   (forall av, (av \in aeval A β f) -> aapply_one A l δ β xs av R) /\
     ((AVtop \in aeval A β f) ->
@@ -242,7 +242,7 @@ Definition aelim_constr_int (A : analysis_result) (β : abenv) (y : var) (l : la
 (* [acheck A δ β e R]: [A] is acceptable for [e], run in context [δ] with the
    variables in scope bound at the addresses given by [β], and [R]
    over-approximates the values [e] may return. *)
-Inductive acheck (A : analysis_result) : Ctx -> abenv -> exp -> avals -> Prop :=
+Inductive acheck (A : analysis_result) : time -> abenv -> exp -> avals -> Prop :=
 | Acheck_ret :
   forall {δ β x R},
     (aeval A β x \subset R) ->
@@ -314,13 +314,13 @@ End AAM.
    (The constructor domain is the field-sensitive one above, so this is
    slightly more precise than SimpleCFA.v on projections.) *)
 Module ZeroCFAParams <: AAM_PARAMS.
-  Definition Ctx := unit.
-  Definition Addr := var.
-  Definition KAddr := label.
-  Definition alloc (x : var) (_ : Ctx) : Addr := x.
-  Definition abenv := M.t Addr.
-  Definition tick (_ : label) (_ : Ctx) (_ : label) (_ : abenv) : Ctx := tt.
-  Definition kalloc (l : label) (_ : abenv) (_ : Ctx) : KAddr := l.
+  Definition time := unit.
+  Definition addr := var.
+  Definition kaddr := label.
+  Definition alloc (x : var) (_ : time) : addr := x.
+  Definition abenv := M.t addr.
+  Definition tick (_ : label) (_ : time) (_ : label) (_ : abenv) : time := tt.
+  Definition kalloc (l : label) (_ : abenv) (_ : time) : kaddr := l.
 End ZeroCFAParams.
 
 (* kCFA, as in kCFA.v: the context is the truncated call string, a variable
@@ -330,14 +330,14 @@ Module Type KPARAM.
 End KPARAM.
 
 Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
-  Definition Ctx := list label.
-  Definition Addr := (var * Ctx)%type.
-  Definition KAddr := (label * Ctx)%type.
-  Definition alloc (x : var) (δ : Ctx) : Addr := (x, δ).
-  Definition abenv := M.t Addr.
-  Definition tick (l : label) (δ : Ctx) (_ : label) (_ : abenv) : Ctx :=
+  Definition time := list label.
+  Definition addr := (var * time)%type.
+  Definition kaddr := (label * time)%type.
+  Definition alloc (x : var) (δ : time) : addr := (x, δ).
+  Definition abenv := M.t addr.
+  Definition tick (l : label) (δ : time) (_ : label) (_ : abenv) : time :=
     firstn K.k (l :: δ).
-  Definition kalloc (l : label) (_ : abenv) (δ' : Ctx) : KAddr := (l, δ').
+  Definition kalloc (l : label) (_ : abenv) (δ' : time) : kaddr := (l, δ').
 End KCFAParams.
 
 (* kCFA with "pushdown for free" continuation addresses (Gilray et al.,
@@ -345,12 +345,12 @@ End KCFAParams.
    (callee, closure environment, entry context), so two closures of the same
    lambda entered in the same context no longer share a return set. *)
 Module KCFAP4FParams (K : KPARAM) <: AAM_PARAMS.
-  Definition Ctx := list label.
-  Definition Addr := (var * Ctx)%type.
-  Definition abenv := M.t Addr.
-  Definition KAddr := (label * abenv * Ctx)%type.
-  Definition alloc (x : var) (δ : Ctx) : Addr := (x, δ).
-  Definition tick (l : label) (δ : Ctx) (_ : label) (_ : abenv) : Ctx :=
+  Definition time := list label.
+  Definition addr := (var * time)%type.
+  Definition abenv := M.t addr.
+  Definition kaddr := (label * abenv * time)%type.
+  Definition alloc (x : var) (δ : time) : addr := (x, δ).
+  Definition tick (l : label) (δ : time) (_ : label) (_ : abenv) : time :=
     firstn K.k (l :: δ).
-  Definition kalloc (l : label) (β : abenv) (δ' : Ctx) : KAddr := (l, β, δ').
+  Definition kalloc (l : label) (β : abenv) (δ' : time) : kaddr := (l, β, δ').
 End KCFAP4FParams.
