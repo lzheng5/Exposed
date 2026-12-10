@@ -179,8 +179,8 @@ Definition aapply (A : analysis_result) (l : label) (δ : time) (β : abenv)
    constrained: the field is read at its address. *)
 Definition aproj_one (A : analysis_result) (n : nat) (av : aval) (T : avals) : Prop :=
   match av with
-  | AVconstr _ _ as_ =>
-      forall a, nth_error as_ n = Some a -> ai_str A a \subset T
+  | AVconstr _ _ avs =>
+      forall a, nth_error avs n = Some a -> ai_str A a \subset T
   | _ => True
   end.
 
@@ -214,9 +214,9 @@ Definition escapes_ok (A : analysis_result) : Prop :=
           (AVfun l f β xs e \in ai_str A (alloc f δ')) /\
           (forall x, List.In x xs -> AVtop \in ai_str A (alloc x δ')) /\
           (ai_ret A (kalloc l β δ') \subset ai_esc A)) /\
-    (forall l t as_ a,
-        (AVconstr l t as_ \in ai_esc A) ->
-        List.In a as_ ->
+    (forall l t avs a,
+        (AVconstr l t avs \in ai_esc A) ->
+        List.In a avs ->
         (ai_str A a \subset ai_esc A)).
 
 (* --------------------------------------------------------------- *)
@@ -231,7 +231,7 @@ Definition aelim_fun_int (A : analysis_result) (β : abenv) (f : var) (l : label
 Definition aelim_constr_int (A : analysis_result) (β : abenv) (y : var) (l : label) : Prop :=
   (forall av, (av \in aeval A β y) -> ((label_of av, l) \in ai_int A)) /\
     ((AVtop \in aeval A β y) ->
-     forall l' t as_, (AVconstr l' t as_ \in ai_esc A) -> ((l', l) \in ai_int A)).
+     forall l' t avs, (AVconstr l' t avs \in ai_esc A) -> ((l', l) \in ai_int A)).
 
 (* --------------------------------------------------------------- *)
 (* The Abstract Semantics                                            *)
@@ -276,8 +276,8 @@ Inductive acheck (A : analysis_result) : time -> abenv -> exp -> avals -> Prop :
 | Acheck_constr :
   forall {δ β x l t ys k R},
     (* the constructor introduced here points to the addresses of its fields *)
-    (forall as_, get_list ys β = Some as_ ->
-                 AVconstr l t as_ \in ai_str A (alloc x δ)) ->
+    (forall avs, get_list ys β = Some avs ->
+                 AVconstr l t avs \in ai_str A (alloc x δ)) ->
     acheck A δ (abenv_set x δ β) k R ->
     acheck A δ β (Econstr x l t ys k) R
 
@@ -301,6 +301,266 @@ Inductive acheck (A : analysis_result) : time -> abenv -> exp -> avals -> Prop :
     acheck A δ β (Ecase x l ((t, e) :: cl)) R.
 
 Hint Constructors acheck : core.
+
+(* Checking Semantics *)
+
+(* Tagged Value *)
+Inductive ctag A : Type :=
+| CTAG : analysis_result -> clabel -> A -> ctag A.
+
+Hint Constructors ctag : core.
+
+(* Value *)
+(* A closure records, next to its captured environment `ρ`, the abstract
+   binding environment `β` it was created under: the context in which each
+   variable of `ρ` was bound.  This pins down the abstract value of the
+   closure, `AVfun l f β xs e`. *)
+(* Why `β` belongs to `cval` instead of `ctag`?
+   Note a tag belongs to a value, but a binding context belongs to a binding.
+   The same value can be bound in several places at once:
+   - at (x, δ) in the caller and
+   - at (x', tpush l δ) in the callee.
+   No single per-value β can describe both.
+   Likewise, a constructor records the addresses `avs` its fields were bound
+   at, next to the field values themselves; this pins down the abstract value
+   of the constructor, `AVconstr l t avs`. *)
+Inductive cval : Type :=
+| CVfun : var -> abenv -> M.t (ctag cval) -> list var -> exp -> cval
+| CVconstr : ctor_tag -> list addr -> list (ctag cval) -> cval.
+
+Hint Constructors cval : core.
+
+Definition clval := ctag cval.
+
+Definition CTag A c l cv := CTAG cval A (c, l) cv.
+
+(* The abstract value of a value allocated at `l`. *)
+Definition aval_of (l : label) (v : cval) : aval :=
+  match v with
+  | CVfun f β _ xs e => AVfun l f β xs e
+  | CVconstr t as_ _ => AVconstr l t as_
+  end.
+
+(* Environment *)
+Definition cenv := M.t clval.
+
+(* Result *)
+Inductive cres : Type :=
+| COOT
+| CRes : clval -> cres.
+
+Hint Constructors cres : core.
+
+(* Free variables of a closure: those of its body, minus its parameters and
+   its own name. *)
+Definition fun_fv (f : var) (xs : list var) (e : exp) : vars :=
+  fun y => (y \in occurs_free e) /\ ~ List.In y xs /\ y <> f.
+
+(* The body of a closure only reads its parameters, its own name, and its free
+   variables. *)
+Lemma occurs_free_fun_fv f xs e :
+  occurs_free e \subset FromList xs :|: (f |: fun_fv f xs e).
+Proof.
+  intros y Hy.
+  destruct (in_dec M.elt_eq y xs) as [Hin | Hnin].
+  - apply Union_introl; exact Hin.
+  - apply Union_intror.
+    destruct (M.elt_eq y f) as [-> | Hneq].
+    + apply Union_introl; apply In_singleton.
+    + apply Union_intror; unfold fun_fv, Ensembles.In; auto.
+Qed.
+
+Lemma fun_fv_subset f xs e Γ :
+  occurs_free e \subset FromList xs :|: (f |: Γ) ->
+  fun_fv f xs e \subset Γ.
+Proof.
+  intros HS y [Hy [Hxs Hf]].
+  destruct (HS y Hy) as [y' Hy' | y' Hy'].
+  - contradiction.
+  - inv Hy'; [inv H; contradiction | assumption].
+Qed.
+
+(* Approximation *)
+(* `approx_val av v`: the abstract value `av` over-approximates the concrete
+   value `v`, with respect to the analysis result carried by the tag of `v`.
+   - [AVtop] stands for everything unknown, so it approximates any value;
+   - otherwise `av` must share the introduction label of `v` and approximate
+     the untagged value under the tag's analysis result. *)
+Inductive approx_val : aval -> clval -> Prop :=
+| Approx_top :
+  forall v,
+    approx_val AVtop v
+
+| Approx_TAG :
+  forall A c l av v,
+    label_of av = l ->
+    approx_val' A av v ->
+    approx_val av (CTag A c l v)
+
+(* A closure is approximated by its own allocation site, under the abstract
+   binding environment `β` it records, provided that its captured environment
+   is approximated by `A` under `β` at the free variables of the closure. *)
+with approx_val' : analysis_result -> aval -> cval -> Prop :=
+| Approx_CVfun :
+  forall A l β f ρ xs e,
+    approx_env (fun_fv f xs e) A β ρ ->
+    approx_val' A (AVfun l f β xs e) (CVfun f β ρ xs e)
+
+(* A constructor is approximated by its own allocation site.  Its fields are
+   approximated by the field set of that site, which the logical relation
+   records for every constructor it relates. *)
+| Approx_CVconstr :
+  forall A l t as_ vs,
+    approx_val' A (AVconstr l t as_) (CVconstr t as_ vs)
+
+(* Every value bound in `ρ` at a variable of `Γ` is approximated by some
+   abstract value in the value set of its variable, looked up under `β` as
+   `aeval` does. *)
+with approx_env : vars -> analysis_result -> abenv -> cenv -> Prop :=
+| Approx_env :
+  forall A Γ β ρ,
+    (forall x v,
+        (x \in Γ) ->
+        ρ ! x = Some v ->
+        exists av, (av \in aeval A β x) /\ approx_val av v) ->
+    approx_env Γ A β ρ.
+
+Hint Constructors approx_val : core.
+Hint Constructors approx_val' : core.
+Hint Constructors approx_env : core.
+
+Scheme approx_val_mut := Induction for approx_val Sort Prop
+with approx_val'_mut := Induction for approx_val' Sort Prop
+with approx_env_mut := Induction for approx_env Sort Prop.
+
+(* `v` is approximated by some abstract value in `avs`. *)
+Definition approx_vals (avs : avals) (v : clval) : Prop :=
+  exists av, (av \in avs) /\ approx_val av v.
+
+Lemma approx_vals_subset {avs avs' v}:
+  approx_vals avs v ->
+  avs \subset avs' ->
+  approx_vals avs' v.
+Proof. unfold approx_vals. fcrush. Qed.
+
+Lemma approx_vals_subset_list {A xs vs2} :
+  Forall2 (fun (x : var) (v : clval) => approx_vals (A x) v) xs vs2 ->
+  forall xs',
+    Forall2 (fun x x' : var => A x \subset A x') xs xs' ->
+    Forall2 (fun (x : var) (v1 : clval) => approx_vals (A x) v1) xs' vs2.
+Proof.
+  intro H.
+  induction H; intros; simpl.
+  - inv H; auto.
+  - inv H1.
+    econstructor; eauto.
+    eapply approx_vals_subset; eauto.
+Qed.
+
+Lemma set_lists_approx_top {A xs vs ρ ρ'} :
+  (forall x, List.In x xs -> AVtop \in A x) ->
+  set_lists xs vs ρ = Some ρ' ->
+  Forall2 (fun x v => approx_vals (A x) v) xs vs.
+Proof.
+  intros Htop.
+  revert vs ρ ρ' Htop.
+  induction xs as [| x xs IHxs]; intros vs ρ ρ' Htop Hset.
+  - destruct vs as [| v vs]; [constructor | discriminate Hset].
+  - destruct vs as [| v vs]; [discriminate Hset |].
+    simpl in Hset.
+    destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
+    constructor.
+    + (* `AVtop` approximates every value *)
+      exists AVtop; split; [apply Htop; left; reflexivity | constructor].
+    + eapply IHxs; [| exact Heq].
+      intros y Hy; apply Htop; right; exact Hy.
+Qed.
+
+Lemma approx_env_subset {A β Γ Γ' ρ} :
+  approx_env Γ A β ρ ->
+  Γ' \subset Γ ->
+  approx_env Γ' A β ρ.
+Proof. intros Henv Hsub; inv Henv; constructor; eauto. Qed.
+
+Lemma approx_env_get {A β Γ ρ x v} :
+  approx_env Γ A β ρ ->
+  (x \in Γ) ->
+  ρ ! x = Some v ->
+  approx_vals (aeval A β x) v.
+Proof. intros Henv Hx Hget; inv Henv; unfold approx_vals; eauto. Qed.
+
+Lemma approx_env_get_list {A Γ β ρ} :
+  approx_env Γ A β ρ ->
+  forall xs vs,
+    FromList xs \subset Γ ->
+    get_list xs ρ = Some vs ->
+    Forall2 (fun x v => approx_vals (aeval A β x) v) xs vs.
+Proof.
+  intros Henv xs.
+  induction xs as [| x xs IHxs]; simpl; intros vs Hxs Hget.
+  - inv Hget; constructor.
+  - destruct (M.get x ρ) as [v |] eqn:Hx; [| discriminate Hget].
+    destruct (get_list xs ρ) as [vs' |] eqn:Hxs'; [| discriminate Hget].
+    inv Hget.
+    constructor.
+    + eapply approx_env_get; eauto.
+      apply Hxs; left; reflexivity.
+    + eapply IHxs; eauto.
+      intros y Hy; apply Hxs; right; exact Hy.
+Qed.
+
+Lemma approx_env_set {A β Γ ρ} x δ v :
+  approx_env Γ A β ρ ->
+  approx_vals (ai_str A (alloc x δ)) v ->
+  approx_env (x |: Γ) A (abenv_set x δ β) (M.set x v ρ).
+Proof.
+  intros Henv Hv.
+  inv Henv.
+  constructor; intros y w Hy Hget.
+  destruct (M.elt_eq x y) as [<- | Hneq].
+  - (* [x] is read at the address it was just bound at *)
+    rewrite M.gss in Hget; inv Hget.
+    destruct Hv as [av [Hav Happrox]].
+    exists av; split; [| exact Happrox].
+    exists (alloc x δ); split; [apply M.gss | exact Hav].
+  - (* any other variable is read as before *)
+    rewrite M.gso in Hget by auto.
+    assert (HyΓ : y \in Γ)
+      by (inv Hy; [inv H0; contradiction | assumption]).
+    destruct (H y w HyΓ Hget) as [av [[a [Ha Hav]] Happrox]].
+    exists av; split; [| exact Happrox].
+    exists a; split; [| exact Hav].
+    unfold abenv_get, abenv_set; rewrite M.gso by auto; exact Ha.
+Qed.
+
+(* The parameters [xs] are all bound in the same context [δ]. *)
+Lemma approx_env_set_lists {A Γ β ρ} δ :
+  approx_env Γ A β ρ ->
+  forall xs vs ρ',
+    Forall2 (fun x v => approx_vals (ai_str A (alloc x δ)) v) xs vs ->
+    set_lists xs vs ρ = Some ρ' ->
+    approx_env (FromList xs :|: Γ) A (abenv_set_list xs δ β) ρ'.
+Proof.
+  intros Henv xs.
+  induction xs as [| x xs IHxs]; intros vs ρ' Hall Hset; simpl in Hset.
+  - destruct vs as [| v vs]; [| discriminate Hset].
+    inv Hset.
+    eapply approx_env_subset; [exact Henv |].
+    intros y Hy; inv Hy; [inv H | exact H].
+  - destruct vs as [| v vs]; [discriminate Hset |].
+    destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
+    inv Hset.
+    inv Hall.
+    change (abenv_set_list (x :: xs) δ β) with (abenv_set x δ (abenv_set_list xs δ β)).
+    apply (approx_env_subset (Γ := x |: (FromList xs :|: Γ))).
+    + eapply approx_env_set; eauto.
+    + intros y Hy.
+      inv Hy.
+      * destruct H as [-> | Hin].
+        -- apply Union_introl; apply In_singleton.
+        -- apply Union_intror; apply Union_introl; exact Hin.
+      * apply Union_intror; apply Union_intror; exact H.
+Qed.
 
 End AAM.
 
