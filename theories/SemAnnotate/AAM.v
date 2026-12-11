@@ -98,6 +98,10 @@ Module Type AAM_PARAMS.
      the unit wearing color [c]. *)
   Parameter atime_of : color -> time -> atime.
 
+  (* Initial abstract and concrete time. *)
+  Parameter atime0 : atime.
+  Parameter time0 : time.
+
   (* Abstraction commutes with ticking.  As seen from [c], a call at one of
      its own sites [(c, l)] ticks at [l], and a foreign call ticks at
      [l_top_elim]. *)
@@ -120,6 +124,10 @@ Module Type AAM_PARAMS.
   Axiom approx_time_atime_of :
     forall c δ,
       approx_time c (atime_of c δ) δ.
+
+  (* The initial times approximate each other. *)
+  Axiom approx_time0 :
+    forall c, approx_time c atime0 time0.
 
 End AAM_PARAMS.
 
@@ -163,6 +171,26 @@ Proof.
   rewrite atime_of_tick.
   change (aclabel_of c (c', l)) with (if Nat.eq_dec c' c then l else l_top_elim).
   destruct (Nat.eq_dec c' c); [contradiction | reflexivity].
+Qed.
+
+(* Internal call: made at one of our own call sites. *)
+Lemma approx_time_tick_internal c δ_hat δ l :
+  approx_time c δ_hat δ ->
+  approx_time c (atick l δ_hat) (tick (c, l) δ).
+Proof.
+  apply approx_time_tick.
+  split; intros Hc; [reflexivity | exfalso; apply Hc; reflexivity].
+Qed.
+
+(* Foreign call: made at a call site of another unit. *)
+Lemma approx_time_tick_external c c' δ_hat δ l :
+  c' <> c ->
+  approx_time c δ_hat δ ->
+  approx_time c (atick l_top_elim δ_hat) (tick (c', l) δ).
+Proof.
+  intros Hneq.
+  apply approx_time_tick.
+  split; intros Hc; [contradiction | reflexivity].
 Qed.
 
 (* --------------------------------------------------------------- *)
@@ -673,27 +701,6 @@ Lemma approx_res_subset Rs Rs' r :
   approx_res Rs' r.
 Proof. intros. inv H; fcrush. Qed.
 
-
-(* Internal call: made at one of our own call sites. *)
-Lemma approx_time_tick_internal c δ_hat δ l :
-  approx_time c δ_hat δ ->
-  approx_time c (atick l δ_hat) (tick (c, l) δ).
-Proof.
-  apply approx_time_tick.
-  split; intros Hc; [reflexivity | exfalso; apply Hc; reflexivity].
-Qed.
-
-(* Foreign call: made at a call site of another unit. *)
-Lemma approx_time_tick_external c c' δ_hat δ l :
-  c' <> c ->
-  approx_time c δ_hat δ ->
-  approx_time c (atick l_top_elim δ_hat) (tick (c', l) δ).
-Proof.
-  intros Hneq.
-  apply approx_time_tick.
-  split; intros Hc; [contradiction | reflexivity].
-Qed.
-
 End AAM.
 
 (* --------------------------------------------------------------- *)
@@ -724,6 +731,10 @@ Module ZeroCFAParams <: AAM_PARAMS.
     approx_time c (atick l δ_hat) (tick cl δ).
   Proof. intros; exact I. Qed.
   Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
+  Proof. exact I. Qed.
+  Definition atime0 : atime := tt.
+  Definition time0 : time := tt.
+  Lemma approx_time0 c : approx_time c atime0 time0.
   Proof. exact I. Qed.
 End ZeroCFAParams.
 
@@ -761,6 +772,10 @@ Module KCalls (Import K : KPARAM).
      most recent call sites of [cs]. *)
   Definition approx_calls (c : color) (δ_hat : acalls) (cs : calls) : Prop :=
     Forall2 (approx_clabel c) δ_hat (truncate cs).
+
+  Lemma approx_calls_nil c :
+    approx_calls c [] [].
+  Proof. unfold approx_calls, truncate; rewrite firstn_nil; constructor. Qed.
 
   (* Abstracting commutes with pushing a call site. *)
   Lemma acalls_of_tick c cl cs :
@@ -821,6 +836,10 @@ Module KCFAParams (Import K : KPARAM) <: AAM_PARAMS.
   Proof. apply approx_calls_tick. Qed.
   Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
   Proof. apply approx_calls_acalls_of. Qed.
+  Definition atime0 : atime := [].
+  Definition time0 : time := [].
+  Lemma approx_time0 c : approx_time c atime0 time0.
+  Proof. apply approx_calls_nil. Qed.
 End KCFAParams.
 
 (* kCFA with "pushdown for free" continuation addresses (Gilray et al.,
@@ -850,4 +869,8 @@ Module KCFAP4FParams (Import K : KPARAM) <: AAM_PARAMS.
   Proof. apply approx_calls_tick. Qed.
   Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
   Proof. apply approx_calls_acalls_of. Qed.
+  Definition atime0 : atime := [].
+  Definition time0 : time := [].
+  Lemma approx_time0 c : approx_time c atime0 time0.
+  Proof. apply approx_calls_nil. Qed.
 End KCFAP4FParams.
