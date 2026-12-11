@@ -1293,13 +1293,6 @@ Scheme cbstep_ind' := Minimality for cbstep Sort Prop
 with cbstep_fuel_ind' := Minimality for cbstep_fuel Sort Prop.
 
 
-(* Local definitions introduced by `let` in the constructors of `cbstep` are
-   unfolded, so that rewriting and `eassumption` see through them. *)
-Ltac zeta_subst :=
-  repeat match goal with
-         | [ H := _ |- _ ] => subst H
-         end.
-
 (* Inversion Lemmas for the Checking Semantics *)
 (* Note this is for an agent *)
 Section CbstepInversion.
@@ -1361,7 +1354,7 @@ Section CbstepInversion.
         cstored A c (alloc x (atime_of c δ)) v' /\
         cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β) (M.set x v' ρ) k j2 Rs (CRes v) I2.
   Proof.
-    intros H; inv H; zeta_subst.
+    intros H; inv H; zsubst.
     - (* Cbstep_letapp_External_Res *)
       match goal with
       | [Hn : c <> ?c1 |- _] => rewrite <- (atime_of_external c1 c l δ Hn) in *
@@ -1424,7 +1417,7 @@ Section CbstepInversion.
                 ρ'' /\
               bdr' = true)).
   Proof.
-    intros H; inv H; zeta_subst.
+    intros H; inv H; zsubst.
     - (* Cbstep_app_External *)
       match goal with
       | [Hn : c <> ?c1 |- _] => rewrite <- (atime_of_external c1 c l δ Hn) in *
@@ -1533,7 +1526,7 @@ Proof.
                                                 cbstep_fuel A c bdr δ β ρ e i' Rs r' I' ->
                                                 r = CRes v -> r' = CRes v' ->
                                                 v = v' /\ i = i' /\ I <--> I');
-    intros; subst; zeta_subst.
+    intros; subst; zsubst.
   - (* Cbstep_ret *)
     inv H0; inv H1; invc; fcrush.
   - (* Cbstep_fun *)

@@ -386,3 +386,9 @@ Proof.
   rewrite map_cons, !firstn_cons, firstn_firstn, Nat.min_l by lia.
   reflexivity.
 Qed.
+
+(* Unfold the local definitions introduced by `let`, so that rewriting and `eassumption` see through them. *)
+Ltac zsubst :=
+  repeat match goal with
+         | [ H := _ |- _ ] => subst H
+         end.

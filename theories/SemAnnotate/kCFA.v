@@ -1137,18 +1137,14 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 
     (* callee side: the (unknown) arguments flow to the parameters, bound
        together with the closure itself in the entry context *)
+    let δ' := tpush l_top_elim (acalls_of c' δ) in
+    let β'' := abenv_set_list xs' δ' (abenv_set f' δ' β') in
     set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
-    approx_env (occurs_free e) (ai_env A')
-      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
-         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
-      ρ'' ->
+    approx_env (occurs_free e) (ai_env A') β'' ρ'' ->
 
     (* the body is validated against the callee's own analysis result, in the
        entry context, and returns into `ai_ret A' (l', entry context)` *)
-    cbstep_fuel A' c' true (push (c, l) δ)
-      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
-         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
-      ρ'' e i (ai_ret A' (l', tpush l_top_elim (acalls_of c' δ))) r I ->
+    cbstep_fuel A' c' true (push (c, l) δ) β'' ρ'' e i (ai_ret A' (l', δ')) r I ->
 
     cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c', l'), (c, l)) |: I)
 
@@ -1163,12 +1159,14 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 
     (* the callee is recorded at its entry context, and that entry context is
        recorded for its body (`Acheck_app`, known-callee branch) *)
-    (AVfun l' f' β' xs' e \in ai_env A (f', tpush l (acalls_of c δ))) ->
-    (tpush l (acalls_of c δ) \in ai_ctx A l') ->
+    let δ' := tpush l (acalls_of c δ) in
+    (AVfun l' f' β' xs' e \in ai_env A (f', δ')) ->
+    (δ' \in ai_ctx A l') ->
 
     (* the arguments flow to the parameters, bound in the entry context *)
     get_list xs ρ = Some vs ->
-    Forall2 (fun x' v => cbinding A c x' (tpush l (acalls_of c δ)) v) xs' vs ->
+    let β'' := abenv_set_list xs' δ' (abenv_set f' δ' β') in
+    Forall2 (fun x' v => cbinding A c x' δ' v) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
 
     (* the body returns into `ai_ret A (l', tpush l (acalls_of c δ))`, keyed by
@@ -1182,10 +1180,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
          exactly the precision call strings are meant to keep apart;
        - the context at the point of return carries nothing new: in a
          big-step semantics, control is back in the caller at `δ`. *)
-    cbstep_fuel A c false (push (c, l) δ)
-      (abenv_set_list xs' (tpush l (acalls_of c δ))
-         (abenv_set f' (tpush l (acalls_of c δ)) β'))
-      ρ'' e i (ai_ret A (l', tpush l (acalls_of c δ))) r I ->
+    cbstep_fuel A c false (push (c, l) δ) β'' ρ'' e i (ai_ret A (l', δ')) r I ->
 
     cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c, l'), (c, l)) |: I)
 
@@ -1201,15 +1196,11 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
     ((l', l_top_elim) \in ai_int A') ->
     get_list xs ρ = Some vs ->
     Forall (cescaped c') vs ->
+    let δ' := tpush l_top_elim (acalls_of c' δ) in
+    let β'' := abenv_set_list xs' δ' (abenv_set f' δ' β') in
     set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
-    approx_env (occurs_free e) (ai_env A')
-      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
-         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
-      ρ'' ->
-    cbstep_fuel A' c' true (push (c, l) δ)
-      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
-         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
-      ρ'' e i (ai_ret A' (l', tpush l_top_elim (acalls_of c' δ))) (CRes v) I1 ->
+    approx_env (occurs_free e) (ai_env A') β'' ρ'' ->
+    cbstep_fuel A' c' true (push (c, l) δ) β'' ρ'' e i (ai_ret A' (l', δ')) (CRes v) I1 ->
 
     (* the result is bound at `x` *)
     cescaped c v ->
@@ -1226,15 +1217,11 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
     ((l', l_top_elim) \in ai_int A') ->
     get_list xs ρ = Some vs ->
     Forall (cescaped c') vs ->
+    let δ' := tpush l_top_elim (acalls_of c' δ) in
+    let β'' := abenv_set_list xs' δ' (abenv_set f' δ' β') in
     set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
-    approx_env (occurs_free e) (ai_env A')
-      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
-         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
-      ρ'' ->
-    cbstep_fuel A' c' true (push (c, l) δ)
-      (abenv_set_list xs' (tpush l_top_elim (acalls_of c' δ))
-         (abenv_set f' (tpush l_top_elim (acalls_of c' δ)) β'))
-      ρ'' e i (ai_ret A' (l', tpush l_top_elim (acalls_of c' δ))) COOT I ->
+    approx_env (occurs_free e) (ai_env A') β'' ρ'' ->
+    cbstep_fuel A' c' true (push (c, l) δ) β'' ρ'' e i (ai_ret A' (l', δ')) COOT I ->
     cbstep A c bdr δ β ρ (Eletapp x f l xs k) i Rs COOT (((c', l'), (c, l)) |: I)
 
 (* Internal call binding its result: as `Cbstep_app_Internal`, followed by
@@ -1245,16 +1232,15 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 
     (* the callee is recorded at its entry context, and that entry context is
        recorded for its body (`Acheck_app`, known-callee branch) *)
-    (AVfun l' f' β' xs' e \in ai_env A (f', tpush l (acalls_of c δ))) ->
-    (tpush l (acalls_of c δ) \in ai_ctx A l') ->
+    let δ' := tpush l (acalls_of c δ) in
+    (AVfun l' f' β' xs' e \in ai_env A (f', δ')) ->
+    (δ' \in ai_ctx A l') ->
 
     get_list xs ρ = Some vs ->
-    Forall2 (fun x' v => cbinding A c x' (tpush l (acalls_of c δ)) v) xs' vs ->
+    let β'' := abenv_set_list xs' δ' (abenv_set f' δ' β') in
+    Forall2 (fun x' v => cbinding A c x' δ' v) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
-    cbstep_fuel A c false (push (c, l) δ)
-      (abenv_set_list xs' (tpush l (acalls_of c δ))
-         (abenv_set f' (tpush l (acalls_of c δ)) β'))
-      ρ'' e i (ai_ret A (l', tpush l (acalls_of c δ))) (CRes v) I1 ->
+    cbstep_fuel A c false (push (c, l) δ) β'' ρ'' e i (ai_ret A (l', δ')) (CRes v) I1 ->
 
     (* the result is bound at `x` *)
     cescaped c v ->
@@ -1269,15 +1255,14 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 
     (* the callee is recorded at its entry context, and that entry context is
        recorded for its body (`Acheck_app`, known-callee branch) *)
-    (AVfun l' f' β' xs' e \in ai_env A (f', tpush l (acalls_of c δ))) ->
-    (tpush l (acalls_of c δ) \in ai_ctx A l') ->
+    let δ' := tpush l (acalls_of c δ) in
+    (AVfun l' f' β' xs' e \in ai_env A (f', δ')) ->
+    (δ' \in ai_ctx A l') ->
     get_list xs ρ = Some vs ->
-    Forall2 (fun x' v => cbinding A c x' (tpush l (acalls_of c δ)) v) xs' vs ->
+    let β'' := abenv_set_list xs' δ' (abenv_set f' δ' β') in
+    Forall2 (fun x' v => cbinding A c x' δ' v) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
-    cbstep_fuel A c false (push (c, l) δ)
-      (abenv_set_list xs' (tpush l (acalls_of c δ))
-         (abenv_set f' (tpush l (acalls_of c δ)) β'))
-      ρ'' e i (ai_ret A (l', tpush l (acalls_of c δ))) COOT I ->
+    cbstep_fuel A c false (push (c, l) δ) β'' ρ'' e i (ai_ret A (l', δ')) COOT I ->
     cbstep A c bdr δ β ρ (Eletapp x f l xs k) i Rs COOT (((c, l'), (c, l)) |: I)
 
 (* Constructor: dynamic counterpart of `Acheck_constr`.  As for `Cbstep_fun`,
@@ -1338,6 +1323,7 @@ with cbstep_fuel (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
 Hint Constructors cbstep : core.
 Hint Constructors cbstep_fuel : core.
 
+(* `inv` followed by unfolding the `let`-bound `δ'` and `β''`. *)
 Scheme cbstep_ind' := Minimality for cbstep Sort Prop
 with cbstep_fuel_ind' := Minimality for cbstep_fuel Sort Prop.
 
@@ -1498,7 +1484,7 @@ Section CbstepInversion.
             cresult c A Rs r /\
             (if bdr then cboundary_res r else True)).
   Proof.
-    intros H; inv H.
+    intros H; inv H; zsubst.
     - left; split; [reflexivity | split; reflexivity].
     - right; eexists; split; [reflexivity |].
       split; [assumption | split; [assumption | split; [assumption | split; assumption]]].
@@ -1542,7 +1528,7 @@ Section CbstepInversion.
         cbinding A c x (acalls_of c δ) v' /\
         cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x v' ρ) k j2 Rs (CRes v) I2.
   Proof.
-    intros H; inv H.
+    intros H; inv H; zsubst.
     - (* Cbstep_letapp_External_Res *)
       match goal with
       | [Hn : c <> ?c1 |- _] => rewrite <- (acalls_of_external c1 c l δ Hn) in *
@@ -1603,7 +1589,7 @@ Section CbstepInversion.
                 ρ'' /\
               bdr' = true)).
   Proof.
-    intros H; inv H.
+    intros H; inv H; zsubst.
     - (* Cbstep_app_External *)
       match goal with
       | [Hn : c <> ?c1 |- _] => rewrite <- (acalls_of_external c1 c l δ Hn) in *
@@ -1640,7 +1626,7 @@ Section CbstepInversion.
           (M.set x (CTag A c l (CVconstr t vs)) ρ) k j Rs r I /\
         (AVconstr l t \in ai_env A (x, acalls_of c δ)).
   Proof.
-    intros H; inv H.
+    intros H; inv H; zsubst.
     eexists; split; [eassumption | split; [eassumption | split; eassumption]].
   Qed.
 
@@ -1655,7 +1641,7 @@ Section CbstepInversion.
         cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x v ρ) k j Rs r I' /\
         I = (((c', l'), (c, l)) |: I').
   Proof.
-    intros H; inv H.
+    intros H; inv H; zsubst.
     do 7 eexists.
     split; [eassumption |].
     split; [eassumption |].
@@ -1674,7 +1660,7 @@ Section CbstepInversion.
         cbstep_fuel A c bdr δ β ρ e j Rs r I' /\
         I = (((c', l'), (c, l)) |: I').
   Proof.
-    intros H; inv H.
+    intros H; inv H; zsubst.
     do 7 eexists.
     split; [eassumption |].
     split; [eassumption |].
