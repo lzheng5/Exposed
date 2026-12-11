@@ -63,10 +63,9 @@ Module Type AAM_PARAMS.
      bound in [δ] is [(x, δ)]. *)
   Definition abenv := M.t addr.
 
-  (* [atick l δ l' β']: context entered by a call at site [l], made in context
-     [δ], to a closure introduced at [l'] closing over [β'].  The unknown
-     context calls us from the call site [l_top_elim]. *)
-  Parameter atick : label -> atime -> label -> abenv -> atime.
+  (* [atick l δ]: context entered by a call at site [l], made in context [δ].
+     The unknown context calls us from the call site [l_top_elim]. *)
+  Parameter atick : label -> atime -> atime.
 
   (* [kalloc l β δ']: continuation address for entering the body of the
      closure introduced at [l], closing over [β], in context [δ']. *)
@@ -75,9 +74,9 @@ Module Type AAM_PARAMS.
   (* Concrete time. *)
   Parameter time : Type.
 
-  (* [tick cl δ l' β']: concrete time after a call at the colored site [cl],
-     made at time [δ], to a closure introduced at [l'] closing over [β']. *)
-  Parameter tick : clabel -> time -> label -> abenv -> time.
+  (* [tick cl δ]: concrete time after a call at the colored site [cl], made at
+     time [δ]. *)
+  Parameter tick : clabel -> time -> time.
 
   (* [atime_of c δ]: the abstract context of concrete time [δ], as seen from
      the unit wearing color [c]. *)
@@ -87,8 +86,8 @@ Module Type AAM_PARAMS.
      its own sites [(c, l)] ticks at [l], and a foreign call ticks at
      [l_top_elim]. *)
   Axiom atime_of_tick :
-    forall c cl δ l' β',
-      atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+    forall c cl δ,
+      atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
 
 End AAM_PARAMS.
 
@@ -169,7 +168,7 @@ Definition aeval (A : analysis_result) (β : abenv) (x : var) : avals :=
 
 (* [aapply_one A l δ β xs av R]: a call at site [l], made in context [δ] with the
    arguments [xs] read in [β], to the (known) callee [av], whose results
-   flow into [R].  The callee is entered in [δ' = atick l δ l' β']:
+   flow into [R].  The callee is entered in [δ' = atick l δ]:
      - [δ'] is recorded as an entry context of [l'], so that the body is
        analysed in it (see [Acheck_fun]);
      - the closure is bound to its own name, and each argument to its
@@ -183,7 +182,7 @@ Definition aapply_one (A : analysis_result) (l : label) (δ : atime) (β : abenv
   match av with
   | AVfun l' f' β' xs' e' =>
       length xs = length xs' ->
-      let δ' := atick l δ l' β' in
+      let δ' := atick l δ in
       (δ' \in ai_ctx A l') /\
       (av \in ai_str A (alloc f' δ')) /\
       Forall2 (fun x x' => aeval A β x \subset ai_str A (alloc x' δ')) xs xs' /\
@@ -242,7 +241,7 @@ Definition escapes_ok (A : analysis_result) : Prop :=
     (forall l β f xs e,
         (AVfun l f β xs e \in ai_esc A) ->
         forall δ,
-          let δ' := atick l_top_elim δ l β in
+          let δ' := atick l_top_elim δ in
           (δ' \in ai_ctx A l) /\
           (AVfun l f β xs e \in ai_str A (alloc f δ')) /\
           (forall x, List.In x xs -> AVtop \in ai_str A (alloc x δ')) /\
@@ -352,7 +351,7 @@ Hint Constructors ctag : core.
    Note a tag belongs to a value, but a binding context belongs to a binding.
    The same value can be bound in several places at once:
    - at (x, δ) in the caller and
-   - at (x', atick l δ l' β') in the callee.
+   - at (x', atick l δ) in the callee.
    No single per-value β can describe both.
    Likewise, a constructor records the addresses `avs` its fields were bound
    at, next to the field values themselves; this pins down the abstract value
@@ -611,13 +610,13 @@ Module ZeroCFAParams <: AAM_PARAMS.
   Definition kaddr := label.
   Definition alloc (x : var) (_ : atime) : addr := x.
   Definition abenv := M.t addr.
-  Definition atick (_ : label) (_ : atime) (_ : label) (_ : abenv) : atime := tt.
+  Definition atick (_ : label) (_ : atime) : atime := tt.
   Definition kalloc (l : label) (_ : abenv) (_ : atime) : kaddr := l.
   Definition time := unit.
-  Definition tick (_ : clabel) (_ : time) (_ : label) (_ : abenv) : time := tt.
+  Definition tick (_ : clabel) (_ : time) : time := tt.
   Definition atime_of (_ : color) (_ : time) : atime := tt.
-  Lemma atime_of_tick c cl δ l' β' :
-    atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+  Lemma atime_of_tick c cl δ :
+    atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
   Proof. reflexivity. Qed.
 End ZeroCFAParams.
 
@@ -645,15 +644,15 @@ Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
   Definition kaddr := (label * atime)%type.
   Definition alloc (x : var) (δ : atime) : addr := (x, δ).
   Definition abenv := M.t addr.
-  Definition atick (l : label) (δ : atime) (_ : label) (_ : abenv) : atime :=
+  Definition atick (l : label) (δ : atime) : atime :=
     firstn K.k (l :: δ).
   Definition kalloc (l : label) (_ : abenv) (δ' : atime) : kaddr := (l, δ').
   Definition time := list clabel.
-  Definition tick (cl : clabel) (δ : time) (_ : label) (_ : abenv) : time := cl :: δ.
+  Definition tick (cl : clabel) (δ : time) : time := cl :: δ.
   Definition atime_of (c : color) (δ : time) : atime :=
     firstn K.k (map (aclabel_of c) δ).
-  Lemma atime_of_tick c cl δ l' β' :
-    atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+  Lemma atime_of_tick c cl δ :
+    atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
   Proof. apply firstn_map_cons. Qed.
 End KCFAParams.
 
@@ -667,14 +666,14 @@ Module KCFAP4FParams (K : KPARAM) <: AAM_PARAMS.
   Definition abenv := M.t addr.
   Definition kaddr := (label * abenv * atime)%type.
   Definition alloc (x : var) (δ : atime) : addr := (x, δ).
-  Definition atick (l : label) (δ : atime) (_ : label) (_ : abenv) : atime :=
+  Definition atick (l : label) (δ : atime) : atime :=
     firstn K.k (l :: δ).
   Definition kalloc (l : label) (β : abenv) (δ' : atime) : kaddr := (l, β, δ').
   Definition time := list clabel.
-  Definition tick (cl : clabel) (δ : time) (_ : label) (_ : abenv) : time := cl :: δ.
+  Definition tick (cl : clabel) (δ : time) : time := cl :: δ.
   Definition atime_of (c : color) (δ : time) : atime :=
     firstn K.k (map (aclabel_of c) δ).
-  Lemma atime_of_tick c cl δ l' β' :
-    atime_of c (tick cl δ l' β') = atick (aclabel_of c cl) (atime_of c δ) l' β'.
+  Lemma atime_of_tick c cl δ :
+    atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
   Proof. apply firstn_map_cons. Qed.
 End KCFAP4FParams.
