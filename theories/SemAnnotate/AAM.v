@@ -21,6 +21,31 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
 Definition aclabel_of (c : color) (cl : clabel) : label :=
   let (c', l) := cl in if Nat.eq_dec c' c then l else l_top_elim.
 
+(* `approx_clabel c l cl`: the abstract call site `l` approximates the colored
+   call site `cl`, as seen from the unit wearing color `c`:
+   - one of our call sites is approximated by itself;
+   - a foreign call site is approximated by `l_top_elim`. *)
+Definition approx_clabel (c : color) (l : label) (cl : clabel) : Prop :=
+  match cl with
+  | (c', l') => (c' = c -> l = l') /\ (c' <> c -> l = l_top_elim)
+  end.
+
+Lemma aclabel_of_approx c cl :
+  approx_clabel c (aclabel_of c cl) cl.
+Proof.
+  destruct cl as [c' l]; unfold aclabel_of, approx_clabel; cbn.
+  destruct (Nat.eq_dec c' c); split; intros; congruence.
+Qed.
+
+(* TODO: move to Common/Util.v *)
+Lemma Forall2_firstn {A B} (R : A -> B -> Prop) n xs ys :
+  Forall2 R xs ys ->
+  Forall2 R (firstn n xs) (firstn n ys).
+Proof.
+  intros H; revert n.
+  induction H; intros [| n]; simpl; constructor; auto.
+Qed.
+
 (* Following "Abstracting Abstract Machines", an analysis is fixed by:
      - [atime] : abstract time (the context a piece of code runs in);
      - [addr]  : abstract value addresses, and [alloc] choosing one for a
@@ -89,6 +114,22 @@ Module Type AAM_PARAMS.
     forall c cl δ,
       atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
 
+  (* [approx_time c δ_hat δ]: the abstract time [δ_hat] approximates the
+     concrete time [δ], as seen from the unit wearing color [c]. *)
+  Parameter approx_time : color -> atime -> time -> Prop.
+
+  (* A call made at a site approximated by [l] ticks an approximation. *)
+  Axiom approx_time_tick :
+    forall c δ_hat δ l cl,
+      approx_clabel c l cl ->
+      approx_time c δ_hat δ ->
+      approx_time c (atick l δ_hat) (tick cl δ).
+
+  (* [atime_of] computes an approximation. *)
+  Axiom approx_time_atime_of :
+    forall c δ,
+      approx_time c (atime_of c δ) δ.
+
 End AAM_PARAMS.
 
 Module AAM (Import P : AAM_PARAMS).
@@ -106,6 +147,32 @@ Definition abenv_set (x : var) (δ : atime) (β : abenv) : abenv :=
 (* Bind every variable of [xs] in context [δ]. *)
 Definition abenv_set_list (xs : list var) (δ : atime) (β : abenv) : abenv :=
   fold_right (fun x β => abenv_set x δ β) β xs.
+
+(* --------------------------------------------------------------- *)
+(* Abstract time of concrete time                                    *)
+(* --------------------------------------------------------------- *)
+
+(* Internal call: made at one of our own call sites.  Mirrors
+   [acalls_of_internal] in kCFA.v. *)
+Lemma atime_of_internal c l δ :
+  atime_of c (tick (c, l) δ) = atick l (atime_of c δ).
+Proof.
+  rewrite atime_of_tick.
+  change (aclabel_of c (c, l)) with (if Nat.eq_dec c c then l else l_top_elim).
+  destruct (Nat.eq_dec c c) as [_ | Hneq]; [reflexivity | exfalso; apply Hneq; reflexivity].
+Qed.
+
+(* Foreign call: made at a call site of another unit.  Mirrors
+   [acalls_of_external] in kCFA.v. *)
+Lemma atime_of_external c c' l δ :
+  c' <> c ->
+  atime_of c (tick (c', l) δ) = atick l_top_elim (atime_of c δ).
+Proof.
+  intros Hneq.
+  rewrite atime_of_tick.
+  change (aclabel_of c (c', l)) with (if Nat.eq_dec c' c then l else l_top_elim).
+  destruct (Nat.eq_dec c' c); [contradiction | reflexivity].
+Qed.
 
 (* --------------------------------------------------------------- *)
 (* Abstract values                                                   *)
@@ -594,6 +661,48 @@ Proof.
       * apply Union_intror; apply Union_intror; exact H.
 Qed.
 
+(* A result is approximated by `R` if it is out of time, or returns a value
+   approximated by some abstract value in `R`. *)
+Inductive approx_res : avals -> cres -> Prop :=
+| Approx_OOT :
+  forall R,
+    approx_res R COOT
+
+| Approx_res :
+  forall R av v,
+    (av \in R) ->
+    approx_val av v ->
+    approx_res R (CRes v).
+
+Hint Constructors approx_res : core.
+
+Lemma approx_res_subset Rs Rs' r :
+  approx_res Rs r ->
+  Rs \subset Rs' ->
+  approx_res Rs' r.
+Proof. intros. inv H; fcrush. Qed.
+
+
+(* Internal call: made at one of our own call sites. *)
+Lemma approx_time_tick_internal c δ_hat δ l :
+  approx_time c δ_hat δ ->
+  approx_time c (atick l δ_hat) (tick (c, l) δ).
+Proof.
+  apply approx_time_tick.
+  split; intros Hc; [reflexivity | exfalso; apply Hc; reflexivity].
+Qed.
+
+(* Foreign call: made at a call site of another unit. *)
+Lemma approx_time_tick_external c c' δ_hat δ l :
+  c' <> c ->
+  approx_time c δ_hat δ ->
+  approx_time c (atick l_top_elim δ_hat) (tick (c', l) δ).
+Proof.
+  intros Hneq.
+  apply approx_time_tick.
+  split; intros Hc; [contradiction | reflexivity].
+Qed.
+
 End AAM.
 
 (* --------------------------------------------------------------- *)
@@ -618,8 +727,16 @@ Module ZeroCFAParams <: AAM_PARAMS.
   Lemma atime_of_tick c cl δ :
     atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
   Proof. reflexivity. Qed.
+  Definition approx_time (_ : color) (_ : atime) (_ : time) : Prop := True.
+  Lemma approx_time_tick c δ_hat δ l cl :
+    approx_clabel c l cl -> approx_time c δ_hat δ ->
+    approx_time c (atick l δ_hat) (tick cl δ).
+  Proof. intros; exact I. Qed.
+  Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
+  Proof. exact I. Qed.
 End ZeroCFAParams.
 
+(* TODO: 1. refactor and functorize kCFA 2. include push and truncate *)
 (* kCFA, as in kCFA.v: the context is the truncated call string, a variable
    bound in [δ] lives at [(x, δ)], and returns are keyed by [(l, δ')].
    Concrete time is the full, untruncated call string ([calls] in kCFA.v),
@@ -638,6 +755,31 @@ Proof.
   reflexivity.
 Qed.
 
+(* kCFA's approximation: [δ_hat] approximates, site by site, the [k] most
+   recent call sites of [δ]. *)
+Definition approx_calls_k (k : nat) (c : color) (δ_hat : list label) (δ : list clabel) : Prop :=
+  Forall2 (approx_clabel c) δ_hat (firstn k δ).
+
+Lemma approx_calls_k_tick k c δ_hat δ l cl :
+  approx_clabel c l cl ->
+  approx_calls_k k c δ_hat δ ->
+  approx_calls_k k c (firstn k (l :: δ_hat)) (cl :: δ).
+Proof.
+  unfold approx_calls_k; intros Hl H.
+  destruct k as [| n]; simpl; [constructor |].
+  constructor; [exact Hl |].
+  pose proof (Forall2_firstn _ n _ _ H) as H'.
+  rewrite firstn_firstn, Nat.min_l in H' by lia.
+  exact H'.
+Qed.
+
+Lemma approx_calls_k_atime_of k c δ :
+  approx_calls_k k c (firstn k (map (aclabel_of c) δ)) δ.
+Proof.
+  unfold approx_calls_k; apply Forall2_firstn.
+  induction δ as [| cl δ IH]; simpl; constructor; auto using aclabel_of_approx.
+Qed.
+
 Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
   Definition atime := list label.
   Definition addr := (var * atime)%type.
@@ -654,6 +796,14 @@ Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
   Lemma atime_of_tick c cl δ :
     atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
   Proof. apply firstn_map_cons. Qed.
+  Definition approx_time (c : color) (δ_hat : atime) (δ : time) : Prop :=
+    approx_calls_k K.k c δ_hat δ.
+  Lemma approx_time_tick c δ_hat δ l cl :
+    approx_clabel c l cl -> approx_time c δ_hat δ ->
+    approx_time c (atick l δ_hat) (tick cl δ).
+  Proof. apply approx_calls_k_tick. Qed.
+  Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
+  Proof. apply approx_calls_k_atime_of. Qed.
 End KCFAParams.
 
 (* kCFA with "pushdown for free" continuation addresses (Gilray et al.,
@@ -676,4 +826,12 @@ Module KCFAP4FParams (K : KPARAM) <: AAM_PARAMS.
   Lemma atime_of_tick c cl δ :
     atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
   Proof. apply firstn_map_cons. Qed.
+  Definition approx_time (c : color) (δ_hat : atime) (δ : time) : Prop :=
+    approx_calls_k K.k c δ_hat δ.
+  Lemma approx_time_tick c δ_hat δ l cl :
+    approx_clabel c l cl -> approx_time c δ_hat δ ->
+    approx_time c (atick l δ_hat) (tick cl δ).
+  Proof. apply approx_calls_k_tick. Qed.
+  Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
+  Proof. apply approx_calls_k_atime_of. Qed.
 End KCFAP4FParams.
