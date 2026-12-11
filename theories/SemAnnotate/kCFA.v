@@ -674,6 +674,18 @@ Proof.
   - exact (IH (Forall_inv_tail Hsub)).
 Qed.
 
+(* Fields read in scope `β`, each at the context it was bound in. *)
+Lemma approx_vals_fields_aeval {A β ys vs avs} :
+  Forall2 (fun y v => approx_vals (aeval A β y) v) ys vs ->
+  Forall (fun y => aeval A β y \subset avs) ys ->
+  Forall (approx_vals avs) vs.
+Proof.
+  intros H; induction H as [| y v ys vs Hv Hvs IH]; intros Hsub; constructor.
+  - destruct Hv as [av [Hin Hav]].
+    exists av; split; [exact (Forall_inv Hsub av Hin) | exact Hav].
+  - exact (IH (Forall_inv_tail Hsub)).
+Qed.
+
 (* A result is approximated by `R` if it is out of time, or returns a value
    approximated by some abstract value in `R`. *)
 Inductive approx_res : avals -> cres -> Prop :=
@@ -1031,18 +1043,6 @@ Lemma cflows_fields {c A δ xs vs avs} :
 Proof.
   intros H; induction H as [| x v xs vs Hv Hvs IH]; intros Hsub; constructor.
   - eapply cflows_subset; [eapply cbinding_cflows; exact Hv | exact (Forall_inv Hsub)].
-  - exact (IH (Forall_inv_tail Hsub)).
-Qed.
-
-(* Fields read in scope `β`, each at the context it was bound in. *)
-Lemma approx_vals_fields_aeval {A β ys vs avs} :
-  Forall2 (fun y v => approx_vals (ai_env A (y, abenv_get β y)) v) ys vs ->
-  Forall (fun y => aeval A β y \subset avs) ys ->
-  Forall (approx_vals avs) vs.
-Proof.
-  intros H; induction H as [| y v ys vs Hv Hvs IH]; intros Hsub; constructor.
-  - destruct Hv as [av [Hin Hav]].
-    exists av; split; [exact (Forall_inv Hsub av Hin) | exact Hav].
   - exact (IH (Forall_inv_tail Hsub)).
 Qed.
 

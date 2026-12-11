@@ -147,6 +147,15 @@ Definition abenv_set (x : var) (δ : atime) (β : abenv) : abenv :=
 Definition abenv_set_list (xs : list var) (δ : atime) (β : abenv) : abenv :=
   fold_right (fun x β => abenv_set x δ β) β xs.
 
+Lemma abenv_get_set_eq x δ β :
+  abenv_get (abenv_set x δ β) x = Some (alloc x δ).
+Proof. unfold abenv_get, abenv_set; rewrite M.gss; reflexivity. Qed.
+
+Lemma abenv_get_set_neq x y δ β :
+  x <> y ->
+  abenv_get (abenv_set x δ β) y = abenv_get β y.
+Proof. intros Hxy; unfold abenv_get, abenv_set; rewrite M.gso by congruence; reflexivity. Qed.
+
 (* --------------------------------------------------------------- *)
 (* Abstract time of concrete time                                    *)
 (* --------------------------------------------------------------- *)
@@ -680,6 +689,19 @@ Proof.
       * apply Union_intror; apply Union_intror; exact H.
 Qed.
 
+(* The fields of a constructor, read from the variables `xs`, flow into a
+   value set `avs` that includes the value sets of all the variables. *)
+Lemma approx_vals_fields {A β} {xs vs avs} :
+  Forall2 (fun x v => approx_vals (aeval A β x) v) xs vs ->
+  Forall (fun x => aeval A β x \subset avs) xs ->
+  Forall (approx_vals avs) vs.
+Proof.
+  intros H; induction H as [| x v xs vs Hv Hvs IH]; intros Hsub; constructor.
+  - destruct Hv as [av [Hin Hav]].
+    exists av; split; [exact (Forall_inv Hsub av Hin) | exact Hav].
+  - exact (IH (Forall_inv_tail Hsub)).
+Qed.
+
 (* A result is approximated by `R` if it is out of time, or returns a value
    approximated by some abstract value in `R`. *)
 Inductive approx_res : avals -> cres -> Prop :=
@@ -700,7 +722,6 @@ Lemma approx_res_subset Rs Rs' r :
   Rs \subset Rs' ->
   approx_res Rs' r.
 Proof. intros. inv H; fcrush. Qed.
-
 
 (* Invariants for Escaped Values *)
 (* A value held by the unit wearing `c` that belongs to another unit must have
@@ -794,7 +815,6 @@ Proof.
       * apply Union_intror; apply Union_intror; exact H.
 Qed.
 
-
 (* Invariants for Value Flow *)
 (* How a value held by the unit wearing `c` (with analysis result `A`) is
    approximated in the value set `avs`:
@@ -830,15 +850,206 @@ Proof.
   - intros Hneq; apply Hsub; exact (Hforeign Hneq).
 Qed.
 
-(*
 (* Invariants for Variable Binding *)
-(* `cflows` specialised to the value set of variable `x`. *)
-Definition cbinding (A : analysis_result) (c : color) (x : var) (δ : atime) (v : clval) : Prop :=
-  cflows c A (aeval A (x, δ)) v.
+(* `cflows` specialised to the value set stored at address `a`. *)
+Definition cstored (A : analysis_result) (c : color) (a : addr) (v : clval) : Prop :=
+  cflows c A (ai_str A a) v.
 
-Definition cbinding_env (A : analysis_result) (c : color) (Γ : vars) (β : abenv) (ρ : cenv) : Prop :=
-  forall x v, (x \in Γ) -> ρ ! x = Some v -> cbinding A c x (abenv_get β x) v.
- *)
+Definition cstored_env (A : analysis_result) (c : color) (Γ : vars) (β : abenv) (ρ : cenv) : Prop :=
+  forall x v a,
+    (x \in Γ) ->
+    ρ ! x = Some v ->
+    abenv_get β x = Some a ->
+    cstored A c a v.
+
+Lemma cstored_env_subset {A c Γ Γ' β ρ} :
+  cstored_env A c Γ β ρ ->
+  Γ' \subset Γ ->
+  cstored_env A c Γ' β ρ.
+Proof. unfold cstored_env; eauto. Qed.
+
+Lemma cstored_env_set {A c Γ β ρ} x δ v :
+  cstored_env A c Γ β ρ ->
+  cstored A c (alloc x δ) v ->
+  cstored_env A c (x |: Γ) (abenv_set x δ β) (M.set x v ρ).
+Proof.
+  unfold cstored_env.
+  intros Hex Hv y w a Hy Hget Ha.
+  destruct (M.elt_eq x y); subst.
+  - rewrite M.gss in Hget; inv Hget.
+    rewrite abenv_get_set_eq in Ha; inv Ha; exact Hv.
+  - rewrite M.gso in Hget by congruence.
+    rewrite abenv_get_set_neq in Ha by congruence.
+    inv Hy; [inv H; contradiction | eauto].
+Qed.
+
+Lemma cstored_env_get {A c Γ β ρ} x v a :
+  cstored_env A c Γ β ρ ->
+  (x \in Γ) ->
+  ρ ! x = Some v ->
+  abenv_get β x = Some a ->
+  cstored A c a v.
+Proof. unfold cstored_env; eauto. Qed.
+
+(* The address of [x] is in the value set [aeval] reads. *)
+Lemma ai_str_subset_aeval A β x a :
+  abenv_get β x = Some a ->
+  ai_str A a \subset aeval A β x.
+Proof. intros Ha av Hav; exists a; split; [exact Ha | exact Hav]. Qed.
+
+Lemma cstored_env_get_list {A c Γ β ρ} :
+  cstored_env A c Γ β ρ ->
+  forall xs vs,
+    FromList xs \subset Γ ->
+    Forall (fun x => exists a, abenv_get β x = Some a) xs ->
+    get_list xs ρ = Some vs ->
+    Forall2 (fun x v => exists a, abenv_get β x = Some a /\ cstored A c a v) xs vs.
+Proof.
+  intros Hloc xs.
+  induction xs as [| x xs IHxs]; simpl; intros vs Hxs Hb Hget.
+  - inv Hget; constructor.
+  - destruct (M.get x ρ) as [v |] eqn:Hx; [| discriminate Hget].
+    destruct (get_list xs ρ) as [vs' |] eqn:Hxs'; [| discriminate Hget].
+    inv Hget.
+    destruct (Forall_inv Hb) as [a Ha].
+    pose proof (Forall_inv_tail Hb) as Hb'.
+    constructor.
+    + exists a; split; [exact Ha |].
+      eapply cstored_env_get; eauto.
+      apply Hxs; left; reflexivity.
+    + eapply IHxs; eauto.
+      intros y Hy; apply Hxs; right; exact Hy.
+Qed.
+
+Lemma cstored_env_set_lists {A c Γ β ρ} :
+  cstored_env A c Γ β ρ ->
+  forall xs vs δ ρ',
+    Forall2 (fun x v => cstored A c (alloc x δ) v) xs vs ->
+    set_lists xs vs ρ = Some ρ' ->
+    cstored_env A c (FromList xs :|: Γ) (abenv_set_list xs δ β) ρ'.
+Proof.
+  intros Hloc xs.
+  induction xs as [| x xs IHxs]; intros vs δ ρ' Hall Hset; simpl in Hset.
+  - destruct vs as [| v vs]; [| discriminate Hset].
+    inv Hset.
+    eapply cstored_env_subset; [exact Hloc |].
+    intros y Hy; inv Hy; [inv H | exact H].
+  - destruct vs as [| v vs]; [discriminate Hset |].
+    destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
+    inv Hset.
+    inv Hall.
+    apply (cstored_env_subset (Γ := x |: (FromList xs :|: Γ))).
+    + apply cstored_env_set; [eapply IHxs; eauto | eassumption].
+    + intros y Hy.
+      inv Hy.
+      * destruct H as [-> | Hin].
+        -- apply Union_introl; apply In_singleton.
+        -- apply Union_intror; apply Union_introl; exact Hin.
+      * apply Union_intror; apply Union_intror; exact H.
+Qed.
+
+(* `cstored` is preserved when the value flows into an address whose value
+   set includes that of the original one. *)
+Lemma cstored_subset {A c a a' v} :
+  cstored A c a v ->
+  ai_str A a \subset ai_str A a' ->
+  cstored A c a' v.
+Proof. apply cflows_subset. Qed.
+
+Lemma cstored_subset_list {A c as_ as' vs} :
+  Forall2 (cstored A c) as_ vs ->
+  Forall2 (fun a a' => ai_str A a \subset ai_str A a') as_ as' ->
+  Forall2 (cstored A c) as' vs.
+Proof.
+  intros Hb.
+  revert as'.
+  induction Hb as [| a v as_ vs Ha Hb IH]; intros as' Hsub; inv Hsub.
+  - constructor.
+  - constructor; [eapply cstored_subset; eauto | eapply IH; eauto].
+Qed.
+
+(* Specialised to variables read in scope `β`, since the address of a
+   variable depends on the variable. *)
+Lemma cstored_aeval_subset_list {A c β xs as' vs} :
+  Forall2 (fun x v => exists a, abenv_get β x = Some a /\ cstored A c a v) xs vs ->
+  Forall2 (fun x a' => aeval A β x \subset ai_str A a') xs as' ->
+  Forall2 (cstored A c) as' vs.
+Proof.
+  intros Hb.
+  revert as'.
+  induction Hb as [| x v xs vs [a [Ha Hx]] Hb IH]; intros as' Hsub; inv Hsub.
+  - constructor.
+  - constructor; [| eapply IH; eauto].
+    eapply cflows_subset; [exact Hx |].
+    eapply Included_trans; [apply ai_str_subset_aeval; exact Ha | eassumption].
+Qed.
+
+Lemma cstored_cflows {A c a v} :
+  cstored A c a v ->
+  cflows c A (ai_str A a) v.
+Proof. intros H; exact H. Qed.
+
+Lemma cflows_cstored {A c a v} :
+  cflows c A (ai_str A a) v ->
+  cstored A c a v.
+Proof. intros H; exact H. Qed.
+
+Lemma cflows_fields {A c as_ vs avs} :
+  Forall2 (cstored A c) as_ vs ->
+  Forall (fun a => ai_str A a \subset avs) as_ ->
+  Forall (cflows c A avs) vs.
+Proof.
+  intros H; induction H as [| a v as_ vs Hv Hvs IH]; intros Hsub; constructor.
+  - eapply cflows_subset; [eapply cstored_cflows; exact Hv | exact (Forall_inv Hsub)].
+  - exact (IH (Forall_inv_tail Hsub)).
+Qed.
+
+Lemma cflows_fields_aeval {A c β ys vs avs} :
+  Forall2 (fun y v => exists a, abenv_get β y = Some a /\ cstored A c a v) ys vs ->
+  Forall (fun y => aeval A β y \subset avs) ys ->
+  Forall (cflows c A avs) vs.
+Proof.
+  intros H; induction H as [| y v ys vs [a [Ha Hv]] Hvs IH]; intros Hsub; constructor.
+  - eapply cflows_subset; [exact Hv |].
+    eapply Included_trans; [apply ai_str_subset_aeval; exact Ha | exact (Forall_inv Hsub)].
+  - exact (IH (Forall_inv_tail Hsub)).
+Qed.
+
+(* Invariants for Results *)
+(* A result returned by the unit wearing `c` into the return set `Rs` keeps
+   the invariants of a binding: a foreign value has escaped, and a closure of
+   the unit itself is approximated in `Rs` by its own allocation site, unless
+   it has escaped already.  Unlike `approx_res`, this survives `AVtop ∈ Rs`. *)
+Definition cresult (c : color) (A : analysis_result) (Rs : avals) (r : cres) : Prop :=
+  match r with
+  | COOT => True
+  | CRes v => cescaped c v /\ cflows c A Rs v
+  end.
+
+Lemma cresult_subset {c A Rs Rs' r} :
+  cresult c A Rs r ->
+  Rs \subset Rs' ->
+  cresult c A Rs' r.
+Proof.
+  intros Hok Hsub.
+  destruct r as [| v]; [exact I |].
+  destruct Hok as [Hesc Hfl].
+  split; [exact Hesc | eapply cflows_subset; eauto].
+Qed.
+
+(* A value that crosses the program boundary: a value that has escaped
+   from its unit with its own allocation site. *)
+Definition cboundary (cv : clval) : Prop :=
+  match cv with
+  | CTAG _ A (c, l) w => aval_of l w \in ai_esc A
+  end.
+
+(* A result that crosses the program boundary. *)
+Definition cboundary_res (r : cres) : Prop :=
+  match r with
+  | COOT => True
+  | CRes v => cboundary v
+  end.
 
 End AAM.
 
