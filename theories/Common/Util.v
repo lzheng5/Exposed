@@ -1,4 +1,4 @@
-From Coq Require Import Sets.Ensembles Lists.List.
+From Coq Require Import ZArith.ZArith Sets.Ensembles Lists.List.
 From CertiCoq.Libraries Require Import maps_util.
 From CertiCoq.LambdaANF Require Import Ensembles_util map_util tactics.
 Require Import Lia.
@@ -369,3 +369,20 @@ Section RelationUtil.
   Qed.
 
 End RelationUtil.
+
+Lemma Forall2_firstn {A B} (R : A -> B -> Prop) n xs ys :
+  Forall2 R xs ys ->
+  Forall2 R (firstn n xs) (firstn n ys).
+Proof.
+  intros H; revert n.
+  induction H; intros [| n]; simpl; constructor; auto.
+Qed.
+
+(* Abstracting commutes with pushing, for every [n]. *)
+Lemma firstn_map_cons {A B} (f : A -> B) n a xs :
+  firstn n (map f (a :: xs)) = firstn n (f a :: firstn n (map f xs)).
+Proof.
+  destruct n as [| n]; [reflexivity |].
+  rewrite map_cons, !firstn_cons, firstn_firstn, Nat.min_l by lia.
+  reflexivity.
+Qed.

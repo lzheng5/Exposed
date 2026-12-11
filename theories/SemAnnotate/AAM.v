@@ -37,15 +37,6 @@ Proof.
   destruct (Nat.eq_dec c' c); split; intros; congruence.
 Qed.
 
-(* TODO: move to Common/Util.v *)
-Lemma Forall2_firstn {A B} (R : A -> B -> Prop) n xs ys :
-  Forall2 R xs ys ->
-  Forall2 R (firstn n xs) (firstn n ys).
-Proof.
-  intros H; revert n.
-  induction H; intros [| n]; simpl; constructor; auto.
-Qed.
-
 (* Following "Abstracting Abstract Machines", an analysis is fixed by:
      - [atime] : abstract time (the context a piece of code runs in);
      - [addr]  : abstract value addresses, and [alloc] choosing one for a
@@ -736,7 +727,6 @@ Module ZeroCFAParams <: AAM_PARAMS.
   Proof. exact I. Qed.
 End ZeroCFAParams.
 
-(* TODO: 1. refactor and functorize kCFA 2. include push and truncate *)
 (* kCFA, as in kCFA.v: the context is the truncated call string, a variable
    bound in [δ] lives at [(x, δ)], and returns are keyed by [(l, δ')].
    Concrete time is the full, untruncated call string ([calls] in kCFA.v),
@@ -746,92 +736,118 @@ Module Type KPARAM.
   Parameter k : nat.
 End KPARAM.
 
-(* Abstracting commutes with pushing a call site, for every [k]. *)
-Lemma firstn_map_cons {A B} (f : A -> B) n a xs :
-  firstn n (map f (a :: xs)) = firstn n (f a :: firstn n (map f xs)).
-Proof.
-  destruct n as [| n]; [reflexivity |].
-  rewrite map_cons, !firstn_cons, firstn_firstn, Nat.min_l by lia.
-  reflexivity.
-Qed.
+(* kCFA's call-string machinery, and the facts about it.  After this, nothing
+   mentions [firstn k] directly. *)
+Module KCalls (Import K : KPARAM).
 
-(* kCFA's approximation: [δ_hat] approximates, site by site, the [k] most
-   recent call sites of [δ]. *)
-Definition approx_calls_k (k : nat) (c : color) (δ_hat : list label) (δ : list clabel) : Prop :=
-  Forall2 (approx_clabel c) δ_hat (firstn k δ).
+  (* Keep the [k] most recent elements. *)
+  Definition truncate {A : Type} (xs : list A) : list A := firstn k xs.
 
-Lemma approx_calls_k_tick k c δ_hat δ l cl :
-  approx_clabel c l cl ->
-  approx_calls_k k c δ_hat δ ->
-  approx_calls_k k c (firstn k (l :: δ_hat)) (cl :: δ).
-Proof.
-  unfold approx_calls_k; intros Hl H.
-  destruct k as [| n]; simpl; [constructor |].
-  constructor; [exact Hl |].
-  pose proof (Forall2_firstn _ n _ _ H) as H'.
-  rewrite firstn_firstn, Nat.min_l in H' by lia.
-  exact H'.
-Qed.
+  Definition push {A : Type} (x : A) (xs : list A) : list A := x :: xs.
 
-Lemma approx_calls_k_atime_of k c δ :
-  approx_calls_k k c (firstn k (map (aclabel_of c) δ)) δ.
-Proof.
-  unfold approx_calls_k; apply Forall2_firstn.
-  induction δ as [| cl δ IH]; simpl; constructor; auto using aclabel_of_approx.
-Qed.
+  (* Push, then truncate. *)
+  Definition tpush {A : Type} (x : A) (xs : list A) : list A := truncate (push x xs).
 
-Module KCFAParams (K : KPARAM) <: AAM_PARAMS.
-  Definition atime := list label.
+  (* Abstract call strings, and concrete (untruncated) ones. *)
+  Definition acalls := list label.
+  Definition calls := list clabel.
+
+  (* The abstract call string of a concrete one, as seen from the unit
+     wearing color [c]. *)
+  Definition acalls_of (c : color) (cs : calls) : acalls :=
+    truncate (map (aclabel_of c) cs).
+
+  (* [approx_calls c δ_hat cs]: [δ_hat] approximates, site by site, the [k]
+     most recent call sites of [cs]. *)
+  Definition approx_calls (c : color) (δ_hat : acalls) (cs : calls) : Prop :=
+    Forall2 (approx_clabel c) δ_hat (truncate cs).
+
+  (* Abstracting commutes with pushing a call site. *)
+  Lemma acalls_of_tick c cl cs :
+    acalls_of c (cl :: cs) = tpush (aclabel_of c cl) (acalls_of c cs).
+  Proof. apply firstn_map_cons. Qed.
+
+  (* A call made at a site approximated by [l] extends the call string. *)
+  Lemma approx_calls_tick c δ_hat cs l cl :
+    approx_clabel c l cl ->
+    approx_calls c δ_hat cs ->
+    approx_calls c (tpush l δ_hat) (cl :: cs).
+  Proof.
+    unfold approx_calls, tpush, push, truncate; intros Hl H.
+    revert H; destruct k as [| n]; intros H; simpl.
+    - constructor.
+    - constructor; [exact Hl |].
+      pose proof (Forall2_firstn _ n _ _ H) as H'.
+      rewrite firstn_firstn, Nat.min_l in H' by lia.
+      exact H'.
+  Qed.
+
+  (* [acalls_of] computes the abstract call string that [approx_calls]
+     relates. *)
+  Lemma approx_calls_acalls_of c cs :
+    approx_calls c (acalls_of c cs) cs.
+  Proof.
+    unfold approx_calls, acalls_of; apply Forall2_firstn.
+    induction cs as [| cl cs IH]; simpl; constructor; auto using aclabel_of_approx.
+  Qed.
+
+End KCalls.
+
+(* kCFA, as in kCFA.v: the context is the truncated call string, a variable
+   bound in [δ] lives at [(x, δ)], and returns are keyed by [(l, δ')].
+   Concrete time is the full, untruncated call string ([calls] in kCFA.v),
+   and its abstraction ([acalls_of] in kCFA.v) keeps its [k] most recent call
+   sites, as seen from the unit. *)
+Module KCFAParams (Import K : KPARAM) <: AAM_PARAMS.
+  Include KCalls K.
+  Definition atime := acalls.
   Definition addr := (var * atime)%type.
   Definition kaddr := (label * atime)%type.
   Definition alloc (x : var) (δ : atime) : addr := (x, δ).
   Definition abenv := M.t addr.
-  Definition atick (l : label) (δ : atime) : atime :=
-    firstn K.k (l :: δ).
+  Definition atick (l : label) (δ : atime) : atime := tpush l δ.
   Definition kalloc (l : label) (_ : abenv) (δ' : atime) : kaddr := (l, δ').
-  Definition time := list clabel.
+  Definition time := calls.
   Definition tick (cl : clabel) (δ : time) : time := cl :: δ.
-  Definition atime_of (c : color) (δ : time) : atime :=
-    firstn K.k (map (aclabel_of c) δ).
+  Definition atime_of (c : color) (δ : time) : atime := acalls_of c δ.
   Lemma atime_of_tick c cl δ :
     atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
-  Proof. apply firstn_map_cons. Qed.
+  Proof. apply acalls_of_tick. Qed.
   Definition approx_time (c : color) (δ_hat : atime) (δ : time) : Prop :=
-    approx_calls_k K.k c δ_hat δ.
+    approx_calls c δ_hat δ.
   Lemma approx_time_tick c δ_hat δ l cl :
     approx_clabel c l cl -> approx_time c δ_hat δ ->
     approx_time c (atick l δ_hat) (tick cl δ).
-  Proof. apply approx_calls_k_tick. Qed.
+  Proof. apply approx_calls_tick. Qed.
   Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
-  Proof. apply approx_calls_k_atime_of. Qed.
+  Proof. apply approx_calls_acalls_of. Qed.
 End KCFAParams.
 
 (* kCFA with "pushdown for free" continuation addresses (Gilray et al.,
    POPL'16): the return set is keyed by the full entry configuration
    (callee, closure environment, entry context), so two closures of the same
    lambda entered in the same context no longer share a return set. *)
-Module KCFAP4FParams (K : KPARAM) <: AAM_PARAMS.
-  Definition atime := list label.
+Module KCFAP4FParams (Import K : KPARAM) <: AAM_PARAMS.
+  Include KCalls K.
+  Definition atime := acalls.
   Definition addr := (var * atime)%type.
   Definition abenv := M.t addr.
   Definition kaddr := (label * abenv * atime)%type.
   Definition alloc (x : var) (δ : atime) : addr := (x, δ).
-  Definition atick (l : label) (δ : atime) : atime :=
-    firstn K.k (l :: δ).
+  Definition atick (l : label) (δ : atime) : atime := tpush l δ.
   Definition kalloc (l : label) (β : abenv) (δ' : atime) : kaddr := (l, β, δ').
-  Definition time := list clabel.
+  Definition time := calls.
   Definition tick (cl : clabel) (δ : time) : time := cl :: δ.
-  Definition atime_of (c : color) (δ : time) : atime :=
-    firstn K.k (map (aclabel_of c) δ).
+  Definition atime_of (c : color) (δ : time) : atime := acalls_of c δ.
   Lemma atime_of_tick c cl δ :
     atime_of c (tick cl δ) = atick (aclabel_of c cl) (atime_of c δ).
-  Proof. apply firstn_map_cons. Qed.
+  Proof. apply acalls_of_tick. Qed.
   Definition approx_time (c : color) (δ_hat : atime) (δ : time) : Prop :=
-    approx_calls_k K.k c δ_hat δ.
+    approx_calls c δ_hat δ.
   Lemma approx_time_tick c δ_hat δ l cl :
     approx_clabel c l cl -> approx_time c δ_hat δ ->
     approx_time c (atick l δ_hat) (tick cl δ).
-  Proof. apply approx_calls_k_tick. Qed.
+  Proof. apply approx_calls_tick. Qed.
   Lemma approx_time_atime_of c δ : approx_time c (atime_of c δ) δ.
-  Proof. apply approx_calls_k_atime_of. Qed.
+  Proof. apply approx_calls_acalls_of. Qed.
 End KCFAP4FParams.

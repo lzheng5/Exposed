@@ -710,14 +710,6 @@ Definition approx_clabel (c : color) (l : label) (cl : clabel) : Prop :=
 Definition approx_calls (c : color) (δ : acalls) (cs : calls) : Prop :=
   Forall2 (approx_clabel c) δ (truncate cs).
 
-Lemma Forall2_firstn {A B} (R : A -> B -> Prop) n xs ys :
-  Forall2 R xs ys ->
-  Forall2 R (firstn n xs) (firstn n ys).
-Proof.
-  intros H; revert n.
-  induction H; intros [| n]; simpl; constructor; auto.
-Qed.
-
 Lemma approx_calls_nil c :
   approx_calls c [] [].
 Proof. unfold approx_calls, truncate. destruct k; auto. Qed.
