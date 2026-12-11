@@ -670,22 +670,22 @@ Qed.
 
 (* Invariants for Variable Binding *)
 (* `cflows` specialised to the value set of variable `x`. *)
-Definition cbinding (c : color) (A : analysis_result) (x : var) (v : clval) : Prop :=
+Definition cbinding (A : analysis_result) (c : color) (x : var) (v : clval) : Prop :=
   cflows c A (ai_env A x) v.
 
-Definition cbinding_env (c : color) (A : analysis_result) (Γ : vars) (ρ : cenv) : Prop :=
-  forall x v, (x \in Γ) -> ρ ! x = Some v -> cbinding c A x v.
+Definition cbinding_env (A : analysis_result) (c : color) (Γ : vars) (ρ : cenv) : Prop :=
+  forall x v, (x \in Γ) -> ρ ! x = Some v -> cbinding A c x v.
 
 Lemma cbinding_env_subset {c A Γ Γ' ρ} :
-  cbinding_env c A Γ ρ ->
+  cbinding_env A c Γ ρ ->
   Γ' \subset Γ ->
-  cbinding_env c A Γ' ρ.
+  cbinding_env A c Γ' ρ.
 Proof. unfold cbinding_env; eauto. Qed.
 
 Lemma cbinding_env_set {c A Γ ρ} x v :
-  cbinding_env c A Γ ρ ->
-  cbinding c A x v ->
-  cbinding_env c A (x |: Γ) (M.set x v ρ).
+  cbinding_env A c Γ ρ ->
+  cbinding A c x v ->
+  cbinding_env A c (x |: Γ) (M.set x v ρ).
 Proof.
   unfold cbinding_env.
   intros Hex Hv y w Hy Hget.
@@ -696,18 +696,18 @@ Proof.
 Qed.
 
 Lemma cbinding_env_get {c A Γ ρ} x v :
-  cbinding_env c A Γ ρ ->
+  cbinding_env A c Γ ρ ->
   (x \in Γ) ->
   ρ ! x = Some v ->
-  cbinding c A x v.
+  cbinding A c x v.
 Proof. unfold cbinding_env; eauto. Qed.
 
 Lemma cbinding_env_get_list {c A Γ ρ} :
-  cbinding_env c A Γ ρ ->
+  cbinding_env A c Γ ρ ->
   forall xs vs,
     FromList xs \subset Γ ->
     get_list xs ρ = Some vs ->
-    Forall2 (cbinding c A) xs vs.
+    Forall2 (cbinding A c) xs vs.
 Proof.
   intros Hloc xs.
   induction xs as [| x xs IHxs]; simpl; intros vs Hxs Hget.
@@ -723,11 +723,11 @@ Proof.
 Qed.
 
 Lemma cbinding_env_set_lists {c A Γ ρ} :
-  cbinding_env c A Γ ρ ->
+  cbinding_env A c Γ ρ ->
   forall xs vs ρ',
-    Forall2 (cbinding c A) xs vs ->
+    Forall2 (cbinding A c) xs vs ->
     set_lists xs vs ρ = Some ρ' ->
-    cbinding_env c A (FromList xs :|: Γ) ρ'.
+    cbinding_env A c (FromList xs :|: Γ) ρ'.
 Proof.
   intros Hloc xs.
   induction xs as [| x xs IHxs]; intros vs ρ' Hall Hset; simpl in Hset.
@@ -752,15 +752,15 @@ Qed.
 (* `cbinding` is preserved when the value flows into a variable whose value
    set includes that of the original one. *)
 Lemma cbinding_subset {c A x x' v} :
-  cbinding c A x v ->
+  cbinding A c x v ->
   ai_env A x \subset ai_env A x' ->
-  cbinding c A x' v.
+  cbinding A c x' v.
 Proof. apply cflows_subset. Qed.
 
 Lemma cbinding_subset_list {c A xs xs' vs} :
-  Forall2 (cbinding c A) xs vs ->
+  Forall2 (cbinding A c) xs vs ->
   Forall2 (fun x x' => ai_env A x \subset ai_env A x') xs xs' ->
-  Forall2 (cbinding c A) xs' vs.
+  Forall2 (cbinding A c) xs' vs.
 Proof.
   intros Hb.
   revert xs'.
@@ -770,17 +770,17 @@ Proof.
 Qed.
 
 Lemma cbinding_cflows {c A x v} :
-  cbinding c A x v ->
+  cbinding A c x v ->
   cflows c A (ai_env A x) v.
 Proof. intros H; exact H. Qed.
 
 Lemma cflows_cbinding {c A x v} :
   cflows c A (ai_env A x) v ->
-  cbinding c A x v.
+  cbinding A c x v.
 Proof. intros H; exact H. Qed.
 
 Lemma cflows_fields {c A xs vs avs} :
-  Forall2 (cbinding c A) xs vs ->
+  Forall2 (cbinding A c) xs vs ->
   Forall (fun x => ai_env A x \subset avs) xs ->
   Forall (cflows c A avs) vs.
 Proof.
@@ -879,7 +879,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (ρ : cenv) : ex
 
     (* the arguments flow to the parameters *)
     get_list xs ρ = Some vs ->
-    Forall2 (cbinding c A) xs' vs ->
+    Forall2 (cbinding A c) xs' vs ->
 
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' ρ' xs' e)) ρ') = Some ρ'' ->
 
@@ -905,7 +905,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (ρ : cenv) : ex
 
     (* the result is bound at `x` *)
     cescaped c v ->
-    cbinding c A x v ->
+    cbinding A c x v ->
     cbstep_fuel A c bdr (M.set x v ρ) k i' Rs r I2 ->
 
     cbstep A c bdr ρ (Eletapp x f l xs k) (i + i') Rs r ((((c', l'), (c, l)) |: I1) :|: I2)
@@ -929,13 +929,13 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (ρ : cenv) : ex
   forall {x f f' l l' xs k ρ' xs' e vs ρ'' i i' v Rs r I1 I2},
     M.get f ρ = Some (CTag A c l' (CVfun f' ρ' xs' e)) ->
     get_list xs ρ = Some vs ->
-    Forall2 (cbinding c A) xs' vs ->
+    Forall2 (cbinding A c) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' ρ' xs' e)) ρ') = Some ρ'' ->
     cbstep_fuel A c false ρ'' e i (ai_ret A l') (CRes v) I1 ->
 
     (* the result is bound at `x` *)
     cescaped c v ->
-    cbinding c A x v ->
+    cbinding A c x v ->
     cbstep_fuel A c bdr (M.set x v ρ) k i' Rs r I2 ->
 
     cbstep A c bdr ρ (Eletapp x f l xs k) (i + i') Rs r ((((c, l'), (c, l)) |: I1) :|: I2)
@@ -944,7 +944,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (ρ : cenv) : ex
   forall {x f f' l l' xs k ρ' xs' e vs ρ'' i Rs I},
     M.get f ρ = Some (CTag A c l' (CVfun f' ρ' xs' e)) ->
     get_list xs ρ = Some vs ->
-    Forall2 (cbinding c A) xs' vs ->
+    Forall2 (cbinding A c) xs' vs ->
     set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' ρ' xs' e)) ρ') = Some ρ'' ->
     cbstep_fuel A c false ρ'' e i (ai_ret A l') COOT I ->
     cbstep A c bdr ρ (Eletapp x f l xs k) i Rs COOT (((c, l'), (c, l)) |: I)
@@ -968,7 +968,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (ρ : cenv) : ex
     nth_error vs n = Some v ->
     (c' <> c -> (AVconstr l' t \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) ->
     cescaped c v ->
-    cbinding c A x v ->
+    cbinding A c x v ->
     cbstep_fuel A c bdr (M.set x v ρ) k i Rs r I ->
     cbstep A c bdr ρ (Eproj x l n y k) i Rs r (((c', l'), (c, l)) |: I)
 
@@ -1178,11 +1178,11 @@ Section CbstepInversion.
         j = j1 + j2 /\
         I = ((((c', l'), (c, l)) |: I1) :|: I2) /\
         cbstep_fuel A' c' bdr' ρ'' e j1 (ai_ret A' l') (CRes v') I1 /\
-        ((c' = c /\ Forall2 (cbinding c A) xs' vs /\ bdr' = false) \/
+        ((c' = c /\ Forall2 (cbinding A c) xs' vs /\ bdr' = false) \/
            (c <> c' /\ (AVfun l' f' xs' e \in ai_esc A') /\
               Forall (cescaped c') vs /\ bdr' = true)) /\
         cescaped c v' /\
-        cbinding c A x v' /\
+        cbinding A c x v' /\
         cbstep_fuel A c bdr (M.set x v' ρ) k j2 Rs (CRes v) I2.
   Proof.
     intros H; inv H.
@@ -1218,7 +1218,7 @@ Section CbstepInversion.
         set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' ρ' xs' e)) ρ') = Some ρ'' /\
         I = (((c', l'), (c, l)) |: I1) /\
         cbstep_fuel A' c' bdr' ρ'' e j (ai_ret A' l') (CRes v) I1 /\
-        ((c' = c /\ Forall2 (cbinding c A) xs' vs /\ bdr' = false) \/
+        ((c' = c /\ Forall2 (cbinding A c) xs' vs /\ bdr' = false) \/
            (c <> c' /\ (AVfun l' f' xs' e \in ai_esc A') /\
               Forall (cescaped c') vs /\ bdr' = true)).
   Proof.
@@ -1260,7 +1260,7 @@ Section CbstepInversion.
         nth_error vs n = Some v /\
         (c' <> c -> (AVconstr l' t \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) /\
         cescaped c v /\
-        cbinding c A x v /\
+        cbinding A c x v /\
         cbstep_fuel A c bdr (M.set x v ρ) k j Rs r I' /\
         I = (((c', l'), (c, l)) |: I').
   Proof.
@@ -1893,7 +1893,7 @@ Section LRBase.
                   (* the closure environment invariants, at its free variables *)
                   approx_env (fun_fv f2 xs2 e2) (ai_env A2) ρ2 /\
                   cescaped_env c2 (fun_fv f2 xs2 e2) ρ2 /\
-                  cbinding_env c2 A2 (fun_fv f2 xs2 e2) ρ2 /\
+                  cbinding_env A2 c2 (fun_fv f2 xs2 e2) ρ2 /\
 
                   match i with
                   | 0 => True
@@ -1906,7 +1906,7 @@ Section LRBase.
 
                         (* invariants for escaped values and variable bindings *)
                         Forall (cescaped c2) vs2 ->
-                        Forall2 (cbinding c2 A2) xs2 vs2 ->
+                        Forall2 (cbinding A2 c2) xs2 vs2 ->
 
                         (* invariants for foreign call: the closure has escaped its unit,
                            so the call crosses the program boundary
@@ -1996,7 +1996,7 @@ Section LRBase.
       wf_cenv θ ρ2 /\
       approx_env Γ1 (ai_env (θ c)) ρ2 /\
       cescaped_env c Γ1 ρ2 /\
-      cbinding_env c (θ c) Γ1 ρ2 /\
+      cbinding_env (θ c) c Γ1 ρ2 /\
       forall x,
         (x \in Γ1) ->
         exists v1 v2,
@@ -2043,7 +2043,7 @@ Section LRBase.
 
   Lemma G_cbinding_env {c i Γ1 ρ1 ρ2}:
     G c i Γ1 ρ1 ρ2 ->
-    cbinding_env c (θ c) Γ1 ρ2.
+    cbinding_env (θ c) c Γ1 ρ2.
   Proof. unfold G. intros [_ [_ [_ [_ [Hex _]]]]]. exact Hex. Qed.
 
   Lemma G_get {c Γ1 i ρ1 ρ2}:
@@ -2089,7 +2089,7 @@ Section LRBase.
       V i v1 v2 ->
       approx_vals (ai_env (θ c) x) v2 ->
       cescaped c v2 ->
-      cbinding c (θ c) x v2 ->
+      cbinding (θ c) c x v2 ->
       G c i (x |: Γ1) (M.set x v1 ρ1) (M.set x v2 ρ2).
   Proof.
     unfold G.
@@ -2156,7 +2156,7 @@ Section LRBase.
       Forall2 (V i) vs1 vs2 ->
       Forall2 (fun x v => approx_vals (ai_env (θ c) x) v) xs vs2 ->
       Forall (cescaped c) vs2 ->
-      Forall2 (cbinding c (θ c)) xs vs2 ->
+      Forall2 (cbinding (θ c) c) xs vs2 ->
       set_lists xs vs1 ρ1 = Some ρ3 ->
       set_lists xs vs2 ρ2 = Some ρ4 ->
       G c i (FromList xs :|: Γ1) ρ3 ρ4.
@@ -2286,7 +2286,7 @@ Section LRBase.
 
   Lemma V_cbinding_approx_vals_list {i c A xs vs1 vs2} :
     Forall2 (V i) vs1 vs2 ->
-    Forall2 (cbinding c A) xs vs2 ->
+    Forall2 (cbinding A c) xs vs2 ->
     Forall2 (fun x v => approx_vals (ai_env A x) v) xs vs2.
   Proof.
     intros HVs Hb.
@@ -2463,7 +2463,7 @@ Section Compat.
         by (eapply approx_env_subset; [eapply G_approx_env; eauto | eapply fun_fv_subset; eauto]);
       assert (Hesc_env : cescaped_env c (fun_fv f xs e) ρ2)
         by (eapply cescaped_env_subset; [eapply G_cescaped_env; eauto | eapply fun_fv_subset; eauto]);
-      assert (Hloc_env : cbinding_env c (θ c) (fun_fv f xs e) ρ2)
+      assert (Hloc_env : cbinding_env (θ c) c (fun_fv f xs e) ρ2)
         by (eapply cbinding_env_subset; [eapply G_cbinding_env; eauto | eapply fun_fv_subset; eauto]);
       repeat (split; auto);
       intros; (repeat split; auto).
@@ -2583,7 +2583,7 @@ Section Compat.
   Lemma cescaped_handover_list {θ c c1 Γ ρ xs vs} :
     wf_cenv θ ρ ->
     cescaped_env c Γ ρ ->
-    cbinding_env c (θ c) Γ ρ ->
+    cbinding_env (θ c) c Γ ρ ->
     approx_env Γ (ai_env (θ c)) ρ ->
     FromList xs \subset Γ ->
     Forall (fun x => ai_env (θ c) x \subset ai_esc (θ c)) xs ->
@@ -2651,7 +2651,7 @@ Section Compat.
     wf_cval θ v ->
     cescaped c v ->
     AVtop \in ai_env (θ c1) x ->
-    cbinding c1 (θ c1) x v.
+    cbinding (θ c1) c1 x v.
   Proof.
     intros Hneq Hwf Hesc Htop.
     eapply cflows_cbinding; eauto.
@@ -2664,7 +2664,7 @@ Section Compat.
     Forall (cescaped c) vs ->
     (forall x, List.In x xs -> AVtop \in ai_env (θ c1) x) ->
     set_lists xs vs ρ = Some ρ' ->
-    Forall2 (cbinding c1 (θ c1)) xs vs.
+    Forall2 (cbinding (θ c1) c1) xs vs.
   Proof.
     intros Hneq Hwf Hesc Htop Hset.
     revert vs ρ' Hwf Hesc Htop Hset.
@@ -2760,9 +2760,9 @@ Section Compat.
 
         - destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc]; subst.
           + inv Hwf2.
-            assert (Hcbinding_xs : Forall2 (cbinding c (θ c)) xs vs2).
+            assert (Hcbinding_xs : Forall2 (cbinding (θ c) c) xs vs2).
             { eapply cbinding_env_get_list; [eapply G_cbinding_env; eauto | exact Hxs | exact Heqvs2]. }
-            assert (Hcbinding_f : cbinding c (θ c) f (CTAG cval (θ c) (c, l0) (CVfun v0 t l1 e0))).
+            assert (Hcbinding_f : cbinding (θ c) c f (CTAG cval (θ c) (c, l0) (CVfun v0 t l1 e0))).
             {
               eapply cbinding_env_get; [eapply G_cbinding_env; eauto | exact Hf | eauto ].
             }
@@ -2828,8 +2828,8 @@ Section Compat.
         }
 
         (* the arguments are bound at the parameters *)
-        assert (Hbind_params : Forall2 (cbinding c (θ c)) l1 vs2).
-        { assert (Hcbinding_xs : Forall2 (cbinding c (θ c)) xs vs2)
+        assert (Hbind_params : Forall2 (cbinding (θ c) c) l1 vs2).
+        { assert (Hcbinding_xs : Forall2 (cbinding (θ c) c) xs vs2)
             by (eapply cbinding_env_get_list; [eapply G_cbinding_env; eauto | exact Hxs | exact Heqvs2]).
           destruct Hint as [Hin | [Hesc Htop]].
           - edestruct (H7 _ _ _ _ Hin Hlen_call) as [_ [Hsub _]]; eauto.
@@ -3028,7 +3028,7 @@ Section Compat.
     analysis_context_escape_ok θ ->
     V θ i v1 (CTag A' c' l' (CVconstr t vs)) ->
     cescaped c (CTag A' c' l' (CVconstr t vs)) ->
-    cbinding c (θ c) y (CTag A' c' l' (CVconstr t vs)) ->
+    cbinding (θ c) c y (CTag A' c' l' (CVconstr t vs)) ->
     aelim_constr_int (θ c) y l ->
     approx_int c (ai_int (θ c)) [set ((c', l'), (c, l))] /\
       (c' <> c -> (AVconstr l' t \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')).
@@ -3139,7 +3139,7 @@ Section Compat.
       pose proof (V_wf_cval_r _ HV) as Hwf_v.
 
       (* the projected field is bound at `x` as the environment relation requires *)
-      assert (Hbind : approx_vals (ai_env (θ c) x) v2 /\ cescaped c v2 /\ cbinding c (θ c) x v2).
+      assert (Hbind : approx_vals (ai_env (θ c) x) v2 /\ cescaped c v2 /\ cbinding (θ c) c x v2).
       { unfold cbinding, cflows, aval_of in Hb_y; simpl in Hb_y.
         destruct Hb_y as [Hown Hforeign].
         destruct (Nat.eq_dec c' c) as [Heqc | Hneqc].
@@ -3538,7 +3538,7 @@ Lemma cboundary_cbinding {θ c x v} :
   wf_cval θ v ->
   cboundary v ->
   (AVtop \in ai_env (θ c) x) ->
-  cbinding c (θ c) x v.
+  cbinding (θ c) c x v.
 Proof.
   intros Hwf Htop Hx.
   destruct v as [A' [c' l'] w].
@@ -3556,7 +3556,7 @@ Lemma cboundary_cbinding_list {θ c xs vs ρ ρ'} :
   Forall cboundary vs ->
   (forall x, List.In x xs -> AVtop \in ai_env (θ c) x) ->
   set_lists xs vs ρ = Some ρ' ->
-  Forall2 (cbinding c (θ c)) xs vs.
+  Forall2 (cbinding (θ c) c) xs vs.
 Proof.
   intros Hwf Htop Hx Hset.
   revert vs ρ' Hwf Htop Hx Hset.

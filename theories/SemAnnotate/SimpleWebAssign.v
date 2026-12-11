@@ -211,7 +211,7 @@ Section LRBase.
               (An.AVfun l1 f1 xs1 e1 \in An.ai_env A1 f1) /\
               (* the source closure environment invariants *)
               An.cescaped_env c1 (An.fun_fv f1 xs1 e1) ρ1 /\
-              An.cbinding_env c1 A1 (An.fun_fv f1 xs1 e1) ρ1 /\
+              An.cbinding_env A1 c1 (An.fun_fv f1 xs1 e1) ρ1 /\
 
               match i with
               | 0 => True
@@ -224,7 +224,7 @@ Section LRBase.
 
                     (* invariants for escaped values and variable bindings *)
                     Forall (An.cescaped c1) vs1 ->
-                    Forall2 (An.cbinding c1 A1) xs1 vs1 ->
+                    Forall2 (An.cbinding A1 c1) xs1 vs1 ->
 
                     (* foreign call: the closure has escaped its unit, so the call
                        crosses the program boundary (`bdr = negb (c1 =? c)` below) *)
@@ -311,7 +311,7 @@ Section LRBase.
     An.wf_cenv θ ρ1 /\
       wf_cenv ρ2 /\
       An.cescaped_env c Γ1 ρ1 /\
-      An.cbinding_env c (θ c) Γ1 ρ1 /\
+      An.cbinding_env (θ c) c Γ1 ρ1 /\
       forall x,
         (x \in Γ1) ->
         exists v1 v2,
@@ -350,7 +350,7 @@ Section LRBase.
 
   Lemma G_cbinding_env {c i Γ1 ρ1 ρ2}:
     G c i Γ1 ρ1 ρ2 ->
-    An.cbinding_env c (θ c) Γ1 ρ1.
+    An.cbinding_env (θ c) c Γ1 ρ1.
   Proof. unfold G. intros [_ [_ [_ [Hbind _]]]]. exact Hbind. Qed.
 
   Lemma G_get {c Γ1 i ρ1 ρ2}:
@@ -395,7 +395,7 @@ Section LRBase.
     forall {x v1 v2},
       V i v1 v2 ->
       An.cescaped c v1 ->
-      An.cbinding c (θ c) x v1 ->
+      An.cbinding (θ c) c x v1 ->
       G c i (x |: Γ1) (M.set x v1 ρ1) (M.set x v2 ρ2).
   Proof.
     unfold G.
@@ -431,7 +431,7 @@ Section LRBase.
     forall {xs vs1 vs2 ρ3 ρ4},
       Forall2 (V i) vs1 vs2 ->
       Forall (An.cescaped c) vs1 ->
-      Forall2 (An.cbinding c (θ c)) xs vs1 ->
+      Forall2 (An.cbinding (θ c) c) xs vs1 ->
       set_lists xs vs1 ρ1 = Some ρ3 ->
       set_lists xs vs2 ρ2 = Some ρ4 ->
       G c i (FromList xs :|: Γ1) ρ3 ρ4.
@@ -701,7 +701,7 @@ Section LRBase.
   Lemma V_exposed_Forall_cbinding {c i xs vs1 vs2} :
     Forall2 (V i) vs1 vs2 ->
     Forall (An.cescaped c) vs1 ->
-    Forall2 (An.cbinding c (θ c)) xs vs1 ->
+    Forall2 (An.cbinding (θ c) c) xs vs1 ->
     (forall x, List.In x xs -> aexposed_avals (θ c) (An.ai_env (θ c) x)) ->
     Forall to_exposed vs2.
   Proof.
@@ -833,7 +833,7 @@ Section Compat.
       assert (Hesc_env : An.cescaped_env c (An.fun_fv f xs e) ρ1)
         by (eapply An.cescaped_env_subset;
             [eapply G_cescaped_env; eauto | eapply An.fun_fv_subset; eauto]);
-      assert (Hloc_env : An.cbinding_env c (θ c) (An.fun_fv f xs e) ρ1)
+      assert (Hloc_env : An.cbinding_env (θ c) c (An.fun_fv f xs e) ρ1)
         by (eapply An.cbinding_env_subset;
             [eapply G_cbinding_env; eauto | eapply An.fun_fv_subset; eauto]);
       repeat (split; auto);
@@ -930,7 +930,7 @@ Section Compat.
     get_list xs ρ1 = Some vs1 ->
     set_lists xs' vs1 (M.set f' (An.CTag A' c' l' (An.CVfun f' ρ1' xs' e)) ρ1') = Some ρ3 ->
     An.cbstep_fuel A' c' bdr' ρ3 e j (An.ai_ret A' l') (An.CRes v) I1 ->
-    ((c' = c /\ Forall2 (An.cbinding c (θ c)) xs' vs1 /\ bdr' = false) \/
+    ((c' = c /\ Forall2 (An.cbinding (θ c) c) xs' vs1 /\ bdr' = false) \/
        (c <> c' /\ (An.AVfun l' f' xs' e \in An.ai_esc A') /\
           Forall (An.cescaped c') vs1 /\ bdr' = true)) ->
     j <= i ->
@@ -1012,7 +1012,7 @@ Section Compat.
 
       (* the parameters belong to the callee's unit: its closure has escaped,
          so by `escapes_ok` every parameter holds `AVtop` *)
-      assert (Hbind_params : Forall2 (An.cbinding c' (θ c')) xs' vs1).
+      assert (Hbind_params : Forall2 (An.cbinding (θ c') c') xs' vs1).
       { destruct (Hescθ c') as [_ [Hesc_ok _]].
         destruct (Hesc_ok _ _ _ _ Hfesc) as [Hparams _].
         eapply (An.cbinding_handover_list (not_eq_sym Hneqc));

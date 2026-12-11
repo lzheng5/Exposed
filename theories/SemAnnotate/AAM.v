@@ -701,6 +701,145 @@ Lemma approx_res_subset Rs Rs' r :
   approx_res Rs' r.
 Proof. intros. inv H; fcrush. Qed.
 
+
+(* Invariants for Escaped Values *)
+(* A value held by the unit wearing `c` that belongs to another unit must have
+   escaped from that unit with its own allocation site: an `AVtop` in
+   `ai_esc` would not constrain anything. *)
+Definition cescaped (c : color) (v : clval) : Prop :=
+  match v with
+  | CTAG _ A' (c', l) w => c' <> c -> aval_of l w \in ai_esc A'
+  end.
+
+Lemma cescaped_defining A c l v :
+  cescaped c (CTag A c l v).
+Proof.
+  unfold cescaped; destruct v; simpl;
+    intros Hneq; exfalso; apply Hneq; reflexivity.
+Qed.
+
+Definition cescaped_env (c : color) (Γ : vars) (ρ : cenv) : Prop :=
+  forall x v, (x \in Γ) -> ρ ! x = Some v -> cescaped c v.
+
+Lemma cescaped_env_subset {c Γ Γ' ρ} :
+  cescaped_env c Γ ρ ->
+  Γ' \subset Γ ->
+  cescaped_env c Γ' ρ.
+Proof. unfold cescaped_env; eauto. Qed.
+
+Lemma cescaped_env_set {c Γ ρ} x v :
+  cescaped_env c Γ ρ ->
+  cescaped c v ->
+  cescaped_env c (x |: Γ) (M.set x v ρ).
+Proof.
+  unfold cescaped_env.
+  intros Hesc Hv y w Hy Hget.
+  destruct (M.elt_eq x y); subst.
+  - rewrite M.gss in Hget; inv Hget; exact Hv.
+  - rewrite M.gso in Hget by auto.
+    inv Hy; [inv H; contradiction | eauto].
+Qed.
+
+Lemma cescaped_env_get {c Γ ρ} x v :
+  cescaped_env c Γ ρ ->
+  (x \in Γ) ->
+  ρ ! x = Some v ->
+  cescaped c v.
+Proof. unfold cescaped_env; eauto. Qed.
+
+Lemma cescaped_env_get_list {c Γ ρ} :
+  cescaped_env c Γ ρ ->
+  forall xs vs,
+    FromList xs \subset Γ ->
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c) vs.
+Proof.
+  intros Hesc xs.
+  induction xs as [| x xs IHxs]; simpl; intros vs Hxs Hget.
+  - inv Hget; constructor.
+  - destruct (M.get x ρ) as [v |] eqn:Hx; [| discriminate Hget].
+    destruct (get_list xs ρ) as [vs' |] eqn:Hxs'; [| discriminate Hget].
+    inv Hget.
+    constructor.
+    + eapply cescaped_env_get; eauto.
+      apply Hxs; left; reflexivity.
+    + eapply IHxs; eauto.
+      intros y Hy; apply Hxs; right; exact Hy.
+Qed.
+
+Lemma cescaped_env_set_lists {c Γ ρ} :
+  cescaped_env c Γ ρ ->
+  forall xs vs ρ',
+    Forall (cescaped c) vs ->
+    set_lists xs vs ρ = Some ρ' ->
+    cescaped_env c (FromList xs :|: Γ) ρ'.
+Proof.
+  intros Hesc xs.
+  induction xs as [| x xs IHxs]; intros vs ρ' Hall Hset; simpl in Hset.
+  - destruct vs as [| v vs]; [| discriminate Hset].
+    inv Hset.
+    eapply cescaped_env_subset; [exact Hesc |].
+    intros y Hy; inv Hy; [inv H | exact H].
+  - destruct vs as [| v vs]; [discriminate Hset |].
+    destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
+    inv Hset.
+    inv Hall.
+    apply (cescaped_env_subset (Γ := x |: (FromList xs :|: Γ))).
+    + apply cescaped_env_set; [eapply IHxs; eauto | eassumption].
+    + intros y Hy.
+      inv Hy.
+      * destruct H as [-> | Hin].
+        -- apply Union_introl; apply In_singleton.
+        -- apply Union_intror; apply Union_introl; exact Hin.
+      * apply Union_intror; apply Union_intror; exact H.
+Qed.
+
+
+(* Invariants for Value Flow *)
+(* How a value held by the unit wearing `c` (with analysis result `A`) is
+   approximated in the value set `avs`:
+   - a value of the unit itself is approximated by its own allocation site,
+     not merely by `AVtop` -- unless it has already *escaped*, in which case
+     `AVtop` stands for it.  This is what lets its exact site reach `ai_esc A`
+     when it escapes, and what makes eliminating it a (statically) known
+     elimination;
+   - a foreign value is approximated by `AVtop`, so that eliminating it is
+     treated as an unknown elimination. *)
+Definition cflows (c : color) (A : analysis_result) (avs : avals) (v : clval) : Prop :=
+  match v with
+  | CTAG _ _ (c', l) w =>
+      (c' = c -> (* c is the defining unit *)
+       (aval_of l w \in avs) \/ (* internal value *)
+         ((aval_of l w \in ai_esc A) /\ (AVtop \in avs))) /\ (* unknown value *)
+        (c' <> c -> AVtop \in avs) (* c is not the defining unit *)
+  end.
+
+Lemma cflows_subset {c A avs avs' v} :
+  cflows c A avs v ->
+  avs \subset avs' ->
+  cflows c A avs' v.
+Proof.
+  intros Hb Hsub.
+  destruct v as [A' [c' l'] w]; unfold cflows in *.
+  destruct Hb as [Hown Hforeign].
+  split.
+  - intros Heq.
+    destruct (Hown Heq) as [Hin | [Hesc Htop]].
+    + left; apply Hsub; exact Hin.
+    + right; split; [exact Hesc | apply Hsub; exact Htop].
+  - intros Hneq; apply Hsub; exact (Hforeign Hneq).
+Qed.
+
+(*
+(* Invariants for Variable Binding *)
+(* `cflows` specialised to the value set of variable `x`. *)
+Definition cbinding (A : analysis_result) (c : color) (x : var) (δ : atime) (v : clval) : Prop :=
+  cflows c A (aeval A (x, δ)) v.
+
+Definition cbinding_env (A : analysis_result) (c : color) (Γ : vars) (β : abenv) (ρ : cenv) : Prop :=
+  forall x v, (x \in Γ) -> ρ ! x = Some v -> cbinding A c x (abenv_get β x) v.
+ *)
+
 End AAM.
 
 (* --------------------------------------------------------------- *)
