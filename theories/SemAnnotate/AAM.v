@@ -855,41 +855,55 @@ Qed.
 Definition cstored (A : analysis_result) (c : color) (a : addr) (v : clval) : Prop :=
   cflows c A (ai_str A a) v.
 
-Definition cstored_env (A : analysis_result) (c : color) (Γ : vars) (β : abenv) (ρ : cenv) : Prop :=
-  forall x v a,
-    (x \in Γ) ->
-    ρ ! x = Some v ->
-    abenv_get β x = Some a ->
-    cstored A c a v.
+(* The variable `x` is bound in `β` at an address whose value set holds `v`.
+   Stronger than `cstored`: it also requires `x` to be bound. *)
+Definition cbinding (A : analysis_result) (c : color) (β : abenv) (x : var) (v : clval) : Prop :=
+  exists a, abenv_get β x = Some a /\ cstored A c a v.
 
-Lemma cstored_env_subset {A c Γ Γ' β ρ} :
-  cstored_env A c Γ β ρ ->
-  Γ' \subset Γ ->
-  cstored_env A c Γ' β ρ.
-Proof. unfold cstored_env; eauto. Qed.
-
-Lemma cstored_env_set {A c Γ β ρ} x δ v :
-  cstored_env A c Γ β ρ ->
-  cstored A c (alloc x δ) v ->
-  cstored_env A c (x |: Γ) (abenv_set x δ β) (M.set x v ρ).
-Proof.
-  unfold cstored_env.
-  intros Hex Hv y w a Hy Hget Ha.
-  destruct (M.elt_eq x y); subst.
-  - rewrite M.gss in Hget; inv Hget.
-    rewrite abenv_get_set_eq in Ha; inv Ha; exact Hv.
-  - rewrite M.gso in Hget by congruence.
-    rewrite abenv_get_set_neq in Ha by congruence.
-    inv Hy; [inv H; contradiction | eauto].
-Qed.
-
-Lemma cstored_env_get {A c Γ β ρ} x v a :
-  cstored_env A c Γ β ρ ->
-  (x \in Γ) ->
-  ρ ! x = Some v ->
+Lemma cbinding_cstored {A c β x a v} :
+  cbinding A c β x v ->
   abenv_get β x = Some a ->
   cstored A c a v.
-Proof. unfold cstored_env; eauto. Qed.
+Proof. intros [a' [Ha' H]] Ha; rewrite Ha in Ha'; inv Ha'; exact H. Qed.
+
+Lemma cstored_cbinding {A c β x a v} :
+  abenv_get β x = Some a ->
+  cstored A c a v ->
+  cbinding A c β x v.
+Proof. intros; exists a; auto. Qed.
+
+Definition cbinding_env (A : analysis_result) (c : color) (Γ : vars) (β : abenv) (ρ : cenv) : Prop :=
+  forall x v, (x \in Γ) -> ρ ! x = Some v -> cbinding A c β x v.
+
+Lemma cbinding_env_subset {A c Γ Γ' β ρ} :
+  cbinding_env A c Γ β ρ ->
+  Γ' \subset Γ ->
+  cbinding_env A c Γ' β ρ.
+Proof. unfold cbinding_env; eauto. Qed.
+
+Lemma cbinding_env_set {A c Γ β ρ} x δ v :
+  cbinding_env A c Γ β ρ ->
+  cstored A c (alloc x δ) v ->
+  cbinding_env A c (x |: Γ) (abenv_set x δ β) (M.set x v ρ).
+Proof.
+  unfold cbinding_env.
+  intros Hex Hv y w Hy Hget.
+  destruct (M.elt_eq x y); subst.
+  - rewrite M.gss in Hget; inv Hget.
+    exists (alloc y δ); split; [apply abenv_get_set_eq | exact Hv].
+  - rewrite M.gso in Hget by congruence.
+    inv Hy; [inv H; contradiction |].
+    pose proof (Hex y w H Hget) as Hb.
+    unfold cbinding in *; rewrite abenv_get_set_neq by congruence.
+    exact Hb.
+Qed.
+
+Lemma cbinding_env_get {A c Γ β ρ} x v :
+  cbinding_env A c Γ β ρ ->
+  (x \in Γ) ->
+  ρ ! x = Some v ->
+  cbinding A c β x v.
+Proof. unfold cbinding_env; eauto. Qed.
 
 (* The address of [x] is in the value set [aeval] reads. *)
 Lemma ai_str_subset_aeval A β x a :
@@ -897,49 +911,45 @@ Lemma ai_str_subset_aeval A β x a :
   ai_str A a \subset aeval A β x.
 Proof. intros Ha av Hav; exists a; split; [exact Ha | exact Hav]. Qed.
 
-Lemma cstored_env_get_list {A c Γ β ρ} :
-  cstored_env A c Γ β ρ ->
+Lemma cbinding_env_get_list {A c Γ β ρ} :
+  cbinding_env A c Γ β ρ ->
   forall xs vs,
     FromList xs \subset Γ ->
-    Forall (fun x => exists a, abenv_get β x = Some a) xs ->
     get_list xs ρ = Some vs ->
-    Forall2 (fun x v => exists a, abenv_get β x = Some a /\ cstored A c a v) xs vs.
+    Forall2 (cbinding A c β) xs vs.
 Proof.
   intros Hloc xs.
-  induction xs as [| x xs IHxs]; simpl; intros vs Hxs Hb Hget.
+  induction xs as [| x xs IHxs]; simpl; intros vs Hxs Hget.
   - inv Hget; constructor.
   - destruct (M.get x ρ) as [v |] eqn:Hx; [| discriminate Hget].
     destruct (get_list xs ρ) as [vs' |] eqn:Hxs'; [| discriminate Hget].
     inv Hget.
-    destruct (Forall_inv Hb) as [a Ha].
-    pose proof (Forall_inv_tail Hb) as Hb'.
     constructor.
-    + exists a; split; [exact Ha |].
-      eapply cstored_env_get; eauto.
+    + eapply cbinding_env_get; eauto.
       apply Hxs; left; reflexivity.
     + eapply IHxs; eauto.
       intros y Hy; apply Hxs; right; exact Hy.
 Qed.
 
-Lemma cstored_env_set_lists {A c Γ β ρ} :
-  cstored_env A c Γ β ρ ->
+Lemma cbinding_env_set_lists {A c Γ β ρ} :
+  cbinding_env A c Γ β ρ ->
   forall xs vs δ ρ',
     Forall2 (fun x v => cstored A c (alloc x δ) v) xs vs ->
     set_lists xs vs ρ = Some ρ' ->
-    cstored_env A c (FromList xs :|: Γ) (abenv_set_list xs δ β) ρ'.
+    cbinding_env A c (FromList xs :|: Γ) (abenv_set_list xs δ β) ρ'.
 Proof.
   intros Hloc xs.
   induction xs as [| x xs IHxs]; intros vs δ ρ' Hall Hset; simpl in Hset.
   - destruct vs as [| v vs]; [| discriminate Hset].
     inv Hset.
-    eapply cstored_env_subset; [exact Hloc |].
+    eapply cbinding_env_subset; [exact Hloc |].
     intros y Hy; inv Hy; [inv H | exact H].
   - destruct vs as [| v vs]; [discriminate Hset |].
     destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
     inv Hset.
     inv Hall.
-    apply (cstored_env_subset (Γ := x |: (FromList xs :|: Γ))).
-    + apply cstored_env_set; [eapply IHxs; eauto | eassumption].
+    apply (cbinding_env_subset (Γ := x |: (FromList xs :|: Γ))).
+    + apply cbinding_env_set; [eapply IHxs; eauto | eassumption].
     + intros y Hy.
       inv Hy.
       * destruct H as [-> | Hin].
@@ -970,8 +980,8 @@ Qed.
 
 (* Specialised to variables read in scope `β`, since the address of a
    variable depends on the variable. *)
-Lemma cstored_aeval_subset_list {A c β xs as' vs} :
-  Forall2 (fun x v => exists a, abenv_get β x = Some a /\ cstored A c a v) xs vs ->
+Lemma cbinding_aeval_subset_list {A c β xs as' vs} :
+  Forall2 (cbinding A c β) xs vs ->
   Forall2 (fun x a' => aeval A β x \subset ai_str A a') xs as' ->
   Forall2 (cstored A c) as' vs.
 Proof.
@@ -1005,7 +1015,7 @@ Proof.
 Qed.
 
 Lemma cflows_fields_aeval {A c β ys vs avs} :
-  Forall2 (fun y v => exists a, abenv_get β y = Some a /\ cstored A c a v) ys vs ->
+  Forall2 (cbinding A c β) ys vs ->
   Forall (fun y => aeval A β y \subset avs) ys ->
   Forall (cflows c A avs) vs.
 Proof.
@@ -1050,6 +1060,642 @@ Definition cboundary_res (r : cres) : Prop :=
   | COOT => True
   | CRes v => cboundary v
   end.
+
+(* Checking Semantics based on the Collecting Semantics *)
+(* This semantics dynamically validates the analysis result, `A`.
+   The collected interactions are validated against `ai_int A` once, in
+   `CbstepF_Step`, which covers every interaction produced underneath it,
+   including the call edge added by `Cbstep_app_*` and `Cbstep_letapp_*`. *)
+Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : time) (β : abenv) (ρ : cenv)
+  : exp -> fuel -> avals -> cres -> interactions -> Prop :=
+| Cbstep_ret :
+  forall {x v Rs},
+    M.get x ρ = Some v ->
+    cbstep A c bdr δ β ρ (Eret x) 0 Rs (CRes v) (Empty_set _)
+
+(* The closure closes over `β`, and `f` is bound in the current context. *)
+| Cbstep_fun :
+  forall {f l xs e k i Rs r I},
+    cbstep_fuel A c bdr δ (abenv_set f (atime_of c δ) β) (M.set f (CTag A c l (CVfun f β ρ xs e)) ρ) k i Rs r I ->
+    (* The abstract value is in `A` based on the current abstract call string `(acalls_of c δ)` *)
+    (* Same as: (AVfun l f β xs e \in aeval A (abenv_set f (acalls_of c δ) β) f) -> *)
+    (AVfun l f β xs e \in ai_str A (alloc f (atime_of c δ))) ->
+    cbstep A c bdr δ β ρ (Efun f l xs e k) i Rs r I
+
+(* Foreign call: dynamic counterpart of the unknown-callee branch of `Acheck_app`,
+   validated from both sides.  The caller (`A`) sees an unknown value being
+   eliminated and its arguments escaping; the callee (`A'`) sees one of its
+   escaped closures being eliminated by the context.  The call string is
+   extended with the caller's site `(c, l)`, which the callee abstracts as
+   `l_top_elim`: its entry context is
+   `atick l_top_elim (atime_of c' δ) = atime_of c' (tick (c, l) δ)`
+   (`atime_of_external`). *)
+| Cbstep_app_External :
+  forall Rs {A' f f' c' l l' xs ρ' β' xs' e vs ρ'' i r I},
+    M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ->
+    c <> c' ->
+
+    (* callee side: the closure has escaped and is eliminated by the context
+       (the caller side, `(l_top_intro, l)`, is checked by `CbstepF_Step`) *)
+    (AVfun l' f' β' xs' e \in ai_esc A') ->
+    ((l', l_top_elim) \in ai_int A') ->
+
+    (* caller side: the arguments escape to the callee's unit *)
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c') vs ->
+
+    (* callee side: the (unknown) arguments flow to the parameters, bound
+       together with the closure itself in the entry context *)
+    let δ' := (atick l_top_elim (atime_of c' δ)) in
+    let β'' := (abenv_set_list xs' δ' (abenv_set f' δ' β')) in
+
+    set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    approx_env (occurs_free e) A' β'' ρ'' ->
+
+    (* the body is validated against the callee's own analysis result, in the
+       entry context, and returns into `ai_ret A' (l', entry context)` *)
+    cbstep_fuel A' c' true (tick (c, l) δ) β'' ρ'' e i (ai_ret A' (kalloc l' β' δ')) r I ->
+
+    cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c', l'), (c, l)) |: I)
+
+(* Internal call: dynamic counterpart of the known-callee branch of
+   `Acheck_app`.  The callee wears the caller's color, so it belongs to the
+   same unit and is validated against the same analysis result `A`.  The body
+   is entered in the context `tpush l (atime_of c δ) = atime_of c ((c, l) :: δ)`
+   (`atime_of_internal`), as in `Acheck_app`. *)
+| Cbstep_app_Internal :
+  forall Rs { f f' l l' xs ρ' β' xs' e vs ρ'' i r I},
+    M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+
+    (* the callee is recorded at its entry context, and that entry context is
+       recorded for its body (`Acheck_app`, known-callee branch) *)
+    let δ' := (atick l (atime_of c δ)) in
+    (AVfun l' f' β' xs' e \in ai_str A (alloc f' δ')) ->
+    (δ' \in ai_ctx A l') ->
+
+    (* the arguments flow to the parameters, bound in the entry context *)
+    get_list xs ρ = Some vs ->
+    let β'' := (abenv_set_list xs' δ' (abenv_set f' δ' β')) in
+    Forall2 (fun x' v => cbinding A c β'' x' v) xs' vs ->
+
+    (* the body returns into `ai_ret A (l', tpush l (atime_of c δ))`, keyed by
+       the context the body is *entered* in, not the caller's context `δ`:
+       - the body is checked statically once per entry context `δ'`, against
+         `ai_ret A (l', δ')` (`Acheck_fun`), and the caller reads its result
+         from `ai_ret A (l', tpush l δ)` (`Acheck_app`), so the dynamic check
+         has to use the same key;
+       - keying by the caller's context `δ` would merge the returns of every
+         call to `l'` made from `δ`, whatever site it is made at, which is
+         exactly the precision call strings are meant to keep apart;
+       - the context at the point of return carries nothing new: in a
+         big-step semantics, control is back in the caller at `δ`. *)
+    set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    cbstep_fuel A c false (tick (c, l) δ) β'' ρ'' e i (ai_ret A (kalloc l' β' δ')) r I ->
+
+    cbstep A c bdr δ β ρ (Eapp f l xs) i Rs r (((c, l'), (c, l)) |: I)
+
+(* Foreign call binding its result: the call is validated as in
+   `Cbstep_app_External`; its result is bound at `x`, in the caller's current
+   abstract context, and the continuation runs under the caller's unit. *)
+| Cbstep_letapp_External_Res :
+  forall {A' x f f' c' l l' xs k ρ' β' xs' e vs ρ'' i i' v Rs r I1 I2},
+    M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ->
+    c <> c' ->
+    (AVfun l' f' β' xs' e \in ai_esc A') ->
+    ((l', l_top_elim) \in ai_int A') ->
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c') vs ->
+
+    (* the callee is entered in the context the unit `c'` sees a foreign
+       call in (`atime_of_external`) *)
+    let δ' := atick l_top_elim (atime_of c' δ) in
+    let β'' := (abenv_set_list xs' δ' (abenv_set f' δ' β')) in
+    set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    approx_env (occurs_free e) A' β'' ρ'' ->
+    cbstep_fuel A' c' true (tick (c, l) δ) β'' ρ'' e i (ai_ret A' (kalloc l' β' δ')) (CRes v) I1 ->
+
+    (* the result is bound at `x` *)
+    cescaped c v ->
+    cstored A c (alloc x (atime_of c δ)) v ->
+    cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β) (M.set x v ρ) k i' Rs r I2 ->
+
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) (i + i') Rs r ((((c', l'), (c, l)) |: I1) :|: I2)
+
+| Cbstep_letapp_External_OOT :
+  forall {A' x f f' c' l l' xs k ρ' β' xs' e vs ρ'' i Rs I},
+    M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ->
+    c <> c' ->
+    (AVfun l' f' β' xs' e \in ai_esc A') ->
+    ((l', l_top_elim) \in ai_int A') ->
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c') vs ->
+    let δ' := atick l_top_elim (atime_of c' δ) in
+    let β'' := (abenv_set_list xs' δ' (abenv_set f' δ' β')) in
+    set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    approx_env (occurs_free e) A' β'' ρ'' ->
+    cbstep_fuel A' c' true (tick (c, l) δ) β'' ρ'' e i (ai_ret A' (kalloc l' β' δ')) COOT I ->
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) i Rs COOT (((c', l'), (c, l)) |: I)
+
+(* Internal call binding its result: as `Cbstep_app_Internal`, followed by
+   the continuation. *)
+| Cbstep_letapp_Internal_Res :
+  forall {x f f' l l' xs k ρ' β' xs' e vs ρ'' i i' v Rs r I1 I2},
+    M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+    let δ' := atick l (atime_of c δ) in
+    (AVfun l' f' β' xs' e \in ai_str A (alloc f' δ')) ->
+    (δ' \in ai_ctx A l') ->
+    get_list xs ρ = Some vs ->
+    let β'' := (abenv_set_list xs' δ' (abenv_set f' δ' β')) in
+    Forall2 (fun x' v => cbinding A c β'' x' v) xs' vs ->
+    set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    cbstep_fuel A c false (tick (c, l) δ) β'' ρ'' e i (ai_ret A (kalloc l' β' δ')) (CRes v) I1 ->
+
+    (* the result is bound at `x` *)
+    cescaped c v ->
+    cstored A c (alloc x (atime_of c δ)) v ->
+    cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β) (M.set x v ρ) k i' Rs r I2 ->
+
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) (i + i') Rs r ((((c, l'), (c, l)) |: I1) :|: I2)
+
+| Cbstep_letapp_Internal_OOT :
+  forall {x f f' l l' xs k ρ' β' xs' e vs ρ'' i Rs I},
+    M.get f ρ = Some (CTag A c l' (CVfun f' β' ρ' xs' e)) ->
+    let δ' := atick l (atime_of c δ) in
+    (AVfun l' f' β' xs' e \in ai_str A (alloc f' δ')) ->
+    (δ' \in ai_ctx A l') ->
+    get_list xs ρ = Some vs ->
+    let β'' := (abenv_set_list xs' δ' (abenv_set f' δ' β')) in
+    Forall2 (fun x' v => cbinding A c β'' x' v) xs' vs ->
+    set_lists xs' vs (M.set f' (CTag A c l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+    cbstep_fuel A c false (tick (c, l) δ) β'' ρ'' e i (ai_ret A (kalloc l' β' δ')) COOT I ->
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) i Rs COOT (((c, l'), (c, l)) |: I)
+
+(* Constructor: dynamic counterpart of `Acheck_constr`.  The constructor
+   records the addresses of its fields, and `x` is bound in the current
+   abstract context, as for `Cbstep_fun`. *)
+| Cbstep_constr :
+  forall {x l t ys k as_ vs i Rs r I},
+    get_list ys β = Some as_ ->
+    get_list ys ρ = Some vs ->
+    (AVconstr l t as_ \in ai_str A (alloc x (atime_of c δ))) ->
+    cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β)
+      (M.set x (CTag A c l (CVconstr t as_ vs)) ρ) k i Rs r I ->
+    cbstep A c bdr δ β ρ (Econstr x l t ys k) i Rs r I
+
+(* Projection: eliminates the constructor held in `y`.  If the constructor is
+   foreign, it is validated from the side of its own unit (`A'`) as well: it
+   has escaped and is eliminated by the context.  The projected field is bound
+   at `x` in the current abstract context. *)
+| Cbstep_proj :
+  forall {A' c' x l l' n y t as_ vs v k i Rs r I},
+    M.get y ρ = Some (CTag A' c' l' (CVconstr t as_ vs)) ->
+    nth_error vs n = Some v ->
+    (c' <> c -> (AVconstr l' t as_ \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) ->
+    cescaped c v ->
+    cstored A c (alloc x (atime_of c δ)) v ->
+    cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β) (M.set x v ρ) k i Rs r I ->
+    cbstep A c bdr δ β ρ (Eproj x l n y k) i Rs r (((c', l'), (c, l)) |: I)
+
+(* Case analysis: eliminates the constructor held in `x`, validated as for
+   `Cbstep_proj`. *)
+| Cbstep_case :
+  forall {A' c' x l l' cl t as_ vs e i Rs r I},
+    M.get x ρ = Some (CTag A' c' l' (CVconstr t as_ vs)) ->
+    find_tag cl t e ->
+    (c' <> c -> (AVconstr l' t as_ \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) ->
+    cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+    cbstep A c bdr δ β ρ (Ecase x l cl) i Rs r (((c', l'), (c, l)) |: I)
+
+with cbstep_fuel (A : analysis_result) (c : color) (bdr : bool) (δ : time) (β : abenv) (ρ : cenv)
+  : exp -> fuel -> avals -> cres -> interactions -> Prop :=
+| CbstepF_OOT :
+  forall {e Rs},
+    cbstep_fuel A c bdr δ β ρ e 0 Rs COOT (Empty_set _)
+
+| CbstepF_Step :
+  forall {e i Rs r I},
+    cbstep A c bdr δ β ρ e i Rs r I ->
+
+    (* Approximations of outputs are valid if the input environments are properly approximated. *)
+    approx_res Rs r ->
+    approx_int c (ai_int A) I ->
+
+    (* Coloring invariants are valid if the input environments are valid. *)
+    cresult c A Rs r ->
+    (if bdr then cboundary_res r else True) ->
+
+    cbstep_fuel A c bdr δ β ρ e (S i) Rs r I.
+
+Hint Constructors cbstep : core.
+Hint Constructors cbstep_fuel : core.
+
+Scheme cbstep_ind' := Minimality for cbstep Sort Prop
+with cbstep_fuel_ind' := Minimality for cbstep_fuel Sort Prop.
+
+
+(* Local definitions introduced by `let` in the constructors of `cbstep` are
+   unfolded, so that rewriting and `eassumption` see through them. *)
+Ltac zeta_subst :=
+  repeat match goal with
+         | [ H := _ |- _ ] => subst H
+         end.
+
+(* Inversion Lemmas for the Checking Semantics *)
+(* Note this is for an agent *)
+Section CbstepInversion.
+
+  Lemma cbstep_fuel_inv {A c bdr δ β ρ e j Rs r I} :
+    cbstep_fuel A c bdr δ β ρ e j Rs r I ->
+    (j = 0 /\ r = COOT /\ I = Empty_set _) \/
+      (exists j',
+          j = S j' /\
+            cbstep A c bdr δ β ρ e j' Rs r I /\
+            approx_res Rs r /\
+            approx_int c (ai_int A) I /\
+            cresult c A Rs r /\
+            (if bdr then cboundary_res r else True)).
+  Proof.
+    intros H; inv H.
+    - left; split; [reflexivity | split; reflexivity].
+    - right; eexists; split; [reflexivity |].
+      split; [assumption | split; [assumption | split; [assumption | split; assumption]]].
+  Qed.
+
+  (* A call binding a returned value.  Both kinds of call enter the body at
+     `atime_of c' (tick (c, l) δ)`, the callee's abstraction of the extended
+     call string (`atime_of_internal`, `atime_of_external`):
+     - internal: the callee wears the caller's color, its parameters are bound
+       as the caller sees them, and its body runs off the boundary;
+     - foreign: the callee has escaped and is eliminated by the context, the
+       arguments have escaped, and its body runs at the boundary.
+     The result is bound at `x` in the caller's current context. *)
+  Lemma cbstep_letapp_Res_inv {A c bdr δ β ρ x f l xs k j Rs v I} :
+    cbstep A c bdr δ β ρ (Eletapp x f l xs k) j Rs (CRes v) I ->
+    exists A' c' l' f' β' ρ' xs' e vs ρ'' j1 j2 v' I1 I2 bdr',
+      M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) /\
+        get_list xs ρ = Some vs /\
+        set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' /\
+        j = j1 + j2 /\
+        I = ((((c', l'), (c, l)) |: I1) :|: I2) /\
+        cbstep_fuel A' c' bdr' (tick (c, l) δ)
+          (abenv_set_list xs' (atime_of c' (tick (c, l) δ))
+             (abenv_set f' (atime_of c' (tick (c, l) δ)) β'))
+          ρ'' e j1 (ai_ret A' (kalloc l' β' (atime_of c' (tick (c, l) δ)))) (CRes v') I1 /\
+        ((c' = c /\
+            (AVfun l' f' β' xs' e \in ai_str A' (alloc f' (atime_of c' (tick (c, l) δ)))) /\
+            (atime_of c' (tick (c, l) δ) \in ai_ctx A' l') /\
+            Forall2 (fun x' v => cbinding A c
+                       (abenv_set_list xs' (atime_of c' (tick (c, l) δ))
+                          (abenv_set f' (atime_of c' (tick (c, l) δ)) β')) x' v) xs' vs /\
+            bdr' = false) \/
+           (c <> c' /\
+              (AVfun l' f' β' xs' e \in ai_esc A') /\
+              ((l', l_top_elim) \in ai_int A') /\
+              Forall (cescaped c') vs /\
+              approx_env (occurs_free e) A'
+                (abenv_set_list xs' (atime_of c' (tick (c, l) δ))
+                   (abenv_set f' (atime_of c' (tick (c, l) δ)) β'))
+                ρ'' /\
+              bdr' = true)) /\
+        cescaped c v' /\
+        cstored A c (alloc x (atime_of c δ)) v' /\
+        cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β) (M.set x v' ρ) k j2 Rs (CRes v) I2.
+  Proof.
+    intros H; inv H; zeta_subst.
+    - (* Cbstep_letapp_External_Res *)
+      match goal with
+      | [Hn : c <> ?c1 |- _] => rewrite <- (atime_of_external c1 c l δ Hn) in *
+      end.
+      do 16 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      split.
+      { right.
+        split; [eassumption |].
+        split; [eassumption |].
+        split; [eassumption |].
+        split; [eassumption |].
+        split; [eassumption | reflexivity]. }
+      split; [eassumption | split; eassumption].
+    - (* Cbstep_letapp_Internal_Res *)
+      rewrite <- (atime_of_internal c l δ) in *.
+      do 16 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      split; [left; split; [reflexivity | split; [eassumption | split; [eassumption | split; [eassumption | reflexivity]]]] |].
+      split; [eassumption | split; eassumption].
+  Qed.
+
+  (* A tail call returning a value: internal or foreign, as for
+     `cbstep_letapp_Res_inv`, and the body returns the result itself. *)
+  Lemma cbstep_app_Res_inv {A c bdr δ β ρ f l xs j Rs v I} :
+    cbstep A c bdr δ β ρ (Eapp f l xs) j Rs (CRes v) I ->
+    exists A' c' l' f' β' ρ' xs' e vs ρ'' I1 bdr',
+      M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) /\
+        get_list xs ρ = Some vs /\
+        set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' /\
+        I = (((c', l'), (c, l)) |: I1) /\
+        cbstep_fuel A' c' bdr' (tick (c, l) δ)
+          (abenv_set_list xs' (atime_of c' (tick (c, l) δ))
+             (abenv_set f' (atime_of c' (tick (c, l) δ)) β'))
+          ρ'' e j (ai_ret A' (kalloc l' β' (atime_of c' (tick (c, l) δ)))) (CRes v) I1 /\
+        ((c' = c /\
+            (AVfun l' f' β' xs' e \in ai_str A' (alloc f' (atime_of c' (tick (c, l) δ)))) /\
+            (atime_of c' (tick (c, l) δ) \in ai_ctx A' l') /\
+            Forall2 (fun x' v => cbinding A c
+                       (abenv_set_list xs' (atime_of c' (tick (c, l) δ))
+                          (abenv_set f' (atime_of c' (tick (c, l) δ)) β')) x' v) xs' vs /\
+            bdr' = false) \/
+           (c <> c' /\
+              (AVfun l' f' β' xs' e \in ai_esc A') /\
+              ((l', l_top_elim) \in ai_int A') /\
+              Forall (cescaped c') vs /\
+              approx_env (occurs_free e) A'
+                (abenv_set_list xs' (atime_of c' (tick (c, l) δ))
+                   (abenv_set f' (atime_of c' (tick (c, l) δ)) β'))
+                ρ'' /\
+              bdr' = true)).
+  Proof.
+    intros H; inv H; zeta_subst.
+    - (* Cbstep_app_External *)
+      match goal with
+      | [Hn : c <> ?c1 |- _] => rewrite <- (atime_of_external c1 c l δ Hn) in *
+      end.
+      do 12 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      right.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption | reflexivity].
+    - (* Cbstep_app_Internal *)
+      rewrite <- (atime_of_internal c l δ) in *.
+      do 12 eexists.
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [eassumption |].
+      split; [reflexivity |].
+      split; [eassumption |].
+      left; split; [reflexivity | split; [eassumption | split; [eassumption | split; [eassumption | reflexivity]]]].
+  Qed.
+
+  Lemma cbstep_constr_inv {A c bdr δ β ρ x l t ys k j Rs r I} :
+    cbstep A c bdr δ β ρ (Econstr x l t ys k) j Rs r I ->
+    exists as_ vs,
+      get_list ys β = Some as_ /\
+        get_list ys ρ = Some vs /\
+        (AVconstr l t as_ \in ai_str A (alloc x (atime_of c δ))) /\
+        cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β)
+          (M.set x (CTag A c l (CVconstr t as_ vs)) ρ) k j Rs r I.
+  Proof.
+    intros H; inv H.
+    do 2 eexists; split; [eassumption | split; [eassumption | split; eassumption]].
+  Qed.
+
+  Lemma cbstep_proj_inv {A c bdr δ β ρ x l n y k j Rs r I} :
+    cbstep A c bdr δ β ρ (Eproj x l n y k) j Rs r I ->
+    exists A' c' l' t as_ vs v I',
+      M.get y ρ = Some (CTag A' c' l' (CVconstr t as_ vs)) /\
+        nth_error vs n = Some v /\
+        (c' <> c -> (AVconstr l' t as_ \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) /\
+        cescaped c v /\
+        cstored A c (alloc x (atime_of c δ)) v /\
+        cbstep_fuel A c bdr δ (abenv_set x (atime_of c δ) β) (M.set x v ρ) k j Rs r I' /\
+        I = (((c', l'), (c, l)) |: I').
+  Proof.
+    intros H; inv H.
+    do 8 eexists.
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption | reflexivity].
+  Qed.
+
+  Lemma cbstep_case_inv {A c bdr δ β ρ x l cl j Rs r I} :
+    cbstep A c bdr δ β ρ (Ecase x l cl) j Rs r I ->
+    exists A' c' l' t as_ vs e I',
+      M.get x ρ = Some (CTag A' c' l' (CVconstr t as_ vs)) /\
+        find_tag cl t e /\
+        (c' <> c -> (AVconstr l' t as_ \in ai_esc A') /\ ((l', l_top_elim) \in ai_int A')) /\
+        cbstep_fuel A c bdr δ β ρ e j Rs r I' /\
+        I = (((c', l'), (c, l)) |: I').
+  Proof.
+    intros H; inv H.
+    do 8 eexists.
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption |].
+    split; [eassumption | reflexivity].
+  Qed.
+
+End CbstepInversion.
+
+Lemma cbstep_fuel_cboundary_res A c δ β ρ e i Rs r I :
+  cbstep_fuel A c true δ β ρ e i Rs r I ->
+  cboundary_res r.
+Proof. intros. inv H; fcrush. Qed.
+
+Lemma cbstep_deterministic_aux v v' {A I I' c bdr δ β ρ e i i' Rs r r'}:
+  cbstep A c bdr δ β ρ e i Rs r I ->
+  cbstep A c bdr δ β ρ e i' Rs r' I' ->
+  r = CRes v ->
+  r' = CRes v' ->
+  (v = v' /\ i = i' /\ I <--> I').
+Proof.
+  intros H.
+  generalize dependent v'.
+  generalize dependent r'.
+  generalize dependent i'.
+  generalize dependent v.
+  generalize dependent I'.
+  induction H using cbstep_ind' with (P := fun A c bdr δ β ρ e i Rs r I =>
+                                             forall I' v i' r' v',
+                                               cbstep A c bdr δ β ρ e i' Rs r' I' ->
+                                               r = CRes v -> r' = CRes v' ->
+                                               v = v' /\ i = i' /\ I <--> I')
+                                     (P0 := fun A c bdr δ β ρ e i Rs r I =>
+                                              forall I' v i' r' v',
+                                                cbstep_fuel A c bdr δ β ρ e i' Rs r' I' ->
+                                                r = CRes v -> r' = CRes v' ->
+                                                v = v' /\ i = i' /\ I <--> I');
+    intros; subst; zeta_subst.
+  - (* Cbstep_ret *)
+    inv H0; inv H1; invc; fcrush.
+  - (* Cbstep_fun *)
+    inv H1.
+    edestruct IHcbstep; eauto; subst.
+  - (* Cbstep_app_External *)
+    match goal with
+    | [Hn : c <> ?c1 |- _] => rewrite <- (atime_of_external c1 c l δ Hn) in *
+    end.
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Eapp _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_app_Res_inv in Hc;
+        destruct Hc as (A2 & c2 & l2 & f2 & β2 & ρ2 & xs2 & e2 & vs2 & ρ2' & I1' & bdr2 &
+                          Hget2 & Hgl2 & Hset2 & HI2 & Hbody2 & Hdis)
+    end.
+    invc.
+    destruct Hdis as [(Heq & _) | (_ & _ & _ & _ & _ & Hbdr2)]; [exfalso; congruence |].
+    subst.
+    pose proof (IHcbstep _ _ _ _ _ Hbody2 eq_refl eq_refl) as [Heqv [Heqi HeqI]].
+    refine (conj Heqv (conj Heqi _)).
+    apply Same_set_Union_compat; [split; intros z Hz; exact Hz | exact HeqI].
+  - (* Cbstep_app_Internal *)
+    rewrite <- (atime_of_internal c l δ) in *.
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Eapp _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_app_Res_inv in Hc;
+        destruct Hc as (A2 & c2 & l2 & f2 & β2 & ρ2 & xs2 & e2 & vs2 & ρ2' & I1' & bdr2 &
+                          Hget2 & Hgl2 & Hset2 & HI2 & Hbody2 & Hdis)
+    end.
+    invc.
+    destruct Hdis as [(_ & _ & _ & _ & Hbdr2) | (Hneq & _)]; [| exfalso; congruence].
+    subst.
+    pose proof (IHcbstep _ _ _ _ _ Hbody2 eq_refl eq_refl) as [Heqv [Heqi HeqI]].
+    refine (conj Heqv (conj Heqi _)).
+    apply Same_set_Union_compat; [split; intros z Hz; exact Hz | exact HeqI].
+  - (* Cbstep_letapp_External_Res *)
+    match goal with
+    | [Hn : c <> ?c1 |- _] => rewrite <- (atime_of_external c1 c l δ Hn) in *
+    end.
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Eletapp _ _ _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_letapp_Res_inv in Hc;
+        destruct Hc as (A2 & c2 & l2 & f2 & β2 & ρ2 & xs2 & e2 & vs2 & ρ2' & j1 & j2 & v2 & I1' & I2' & bdr2 &
+                          Hget2 & Hgl2 & Hset2 & Hj2 & HI2 & Hbody2 & Hdis & Hesc2 & Hst2 & Hk2)
+    end.
+    invc.
+    destruct Hdis as [(Heq & _) | (_ & _ & _ & _ & _ & Hbdr2)]; [exfalso; congruence |].
+    subst.
+    pose proof (IHcbstep _ _ _ _ _ Hbody2 eq_refl eq_refl) as [Heqv [Heqi HeqI]]; subst.
+    pose proof (IHcbstep0 _ _ _ _ _ Hk2 eq_refl eq_refl) as [Heqv0 [Heqi0 HeqI0]]; subst.
+    refine (conj eq_refl (conj _ _)); [lia |].
+    apply Same_set_Union_compat;
+      [apply Same_set_Union_compat; [split; intros z Hz; exact Hz | exact HeqI] | exact HeqI0].
+  - (* Cbstep_letapp_External_OOT *)
+    congruence.
+  - (* Cbstep_letapp_Internal_Res *)
+    rewrite <- (atime_of_internal c l δ) in *.
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Eletapp _ _ _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_letapp_Res_inv in Hc;
+        destruct Hc as (A2 & c2 & l2 & f2 & β2 & ρ2 & xs2 & e2 & vs2 & ρ2' & j1 & j2 & v2 & I1' & I2' & bdr2 &
+                          Hget2 & Hgl2 & Hset2 & Hj2 & HI2 & Hbody2 & Hdis & Hesc2 & Hst2 & Hk2)
+    end.
+    invc.
+    destruct Hdis as [(_ & _ & _ & _ & Hbdr2) | (Hneq & _)]; [| exfalso; congruence].
+    subst.
+    pose proof (IHcbstep _ _ _ _ _ Hbody2 eq_refl eq_refl) as [Heqv [Heqi HeqI]]; subst.
+    pose proof (IHcbstep0 _ _ _ _ _ Hk2 eq_refl eq_refl) as [Heqv0 [Heqi0 HeqI0]]; subst.
+    refine (conj eq_refl (conj _ _)); [lia |].
+    apply Same_set_Union_compat;
+      [apply Same_set_Union_compat; [split; intros z Hz; exact Hz | exact HeqI] | exact HeqI0].
+  - (* Cbstep_letapp_Internal_OOT *)
+    congruence.
+  - (* Cbstep_constr *)
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Econstr _ _ _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_constr_inv in Hc;
+        destruct Hc as (as2 & vs2 & Hga2 & Hgv2 & Hin2 & Hk2)
+    end.
+    invc.
+    exact (IHcbstep _ _ _ _ _ Hk2 eq_refl eq_refl).
+  - (* Cbstep_proj *)
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Eproj _ _ _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_proj_inv in Hc;
+        destruct Hc as (A2 & c2 & l2 & t2 & as2 & vs2 & v2 & I2' & Hget2 & Hnth2 & Hfor2 & Hesc2 & Hst2 & Hk2 & HI2)
+    end.
+    invc.
+    subst.
+    pose proof (IHcbstep _ _ _ _ _ Hk2 eq_refl eq_refl) as [Heqv [Heqi HeqI]].
+    refine (conj Heqv (conj Heqi _)).
+    apply Same_set_Union_compat; [split; intros z Hz; exact Hz | exact HeqI].
+  - (* Cbstep_case *)
+    match goal with
+    | [Hc : cbstep _ _ _ _ _ _ (Ecase _ _ _) _ _ _ _ |- _] =>
+        apply cbstep_case_inv in Hc;
+        destruct Hc as (A2 & c2 & l2 & t2 & as2 & vs2 & e2 & I2' & Hget2 & Hft2 & Hfor2 & Hk2 & HI2)
+    end.
+    invc.
+    match goal with
+    | [H1 : find_tag ?cl ?t _, H2 : find_tag ?cl ?t _ |- _] =>
+        pose proof (find_tag_deterministic H1 H2) as Heqe; subst
+    end.
+    subst.
+    pose proof (IHcbstep _ _ _ _ _ Hk2 eq_refl eq_refl) as [Heqv [Heqi HeqI]].
+    refine (conj Heqv (conj Heqi _)).
+    apply Same_set_Union_compat; [split; intros z Hz; exact Hz | exact HeqI].
+  - (* CbstepF_OOT *)
+    fcrush.
+  - (* CbstepF_Step *)
+    match goal with
+    | [Hf : cbstep_fuel _ _ _ _ _ _ _ _ _ _ _ |- _] =>
+        apply cbstep_fuel_inv in Hf;
+        destruct Hf as [(_ & Hr & _) | (j' & Hj & Hc & _)]; [congruence |]
+    end.
+    pose proof (IHcbstep _ _ _ _ _ Hc eq_refl eq_refl) as [Heqv [Heqi HeqI]].
+    refine (conj Heqv (conj _ HeqI)); lia.
+Qed.
+
+Lemma cbstep_fuel_deterministic_aux v v' {A I I' c bdr δ β ρ e i i' Rs r r'}:
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  cbstep_fuel A c bdr δ β ρ e i' Rs r' I' ->
+  r = CRes v ->
+  r' = CRes v' ->
+  (v = v' /\ i = i' /\ I <--> I').
+Proof.
+  intros Hstep Hstep' Heqr Heqr'; subst.
+  inv Hstep; inv Hstep'.
+  match goal with
+  | [Hcb : cbstep _ _ _ _ _ _ _ _ _ (CRes v) _,
+     Hcb' : cbstep _ _ _ _ _ _ _ _ _ (CRes v') _ |- _] =>
+      edestruct (cbstep_deterministic_aux v v' Hcb Hcb') as [Heqv [Heqi HeqI]];
+      subst; eauto
+  end.
+Qed.
+
+Theorem cbstep_deterministic v v' {A I I' c bdr δ β ρ e Rs i i'}:
+  cbstep A c bdr δ β ρ e i Rs (CRes v) I ->
+  cbstep A c bdr δ β ρ e i' Rs (CRes v') I' ->
+  (v = v' /\ i = i' /\ I <--> I').
+Proof. srun eauto using cbstep_deterministic_aux. Qed.
+
+Theorem cbstep_fuel_deterministic v v' {A I I' c bdr δ β ρ e Rs i i'}:
+  cbstep_fuel A c bdr δ β ρ e i Rs (CRes v) I ->
+  cbstep_fuel A c bdr δ β ρ e i' Rs (CRes v') I' ->
+  (v = v' /\ i = i' /\ I <--> I').
+Proof. srun eauto using cbstep_fuel_deterministic_aux. Qed.
+
+(* A case analysis that does not take its first branch runs as the remaining
+   branches do. *)
+Lemma cbstep_fuel_case_cons {A c bdr δ β ρ x l t e cl i Rs r I} :
+  (forall A' as' c' l' t' vs, M.get x ρ = Some (CTag A' c' l' (CVconstr t' as' vs)) -> t <> t') ->
+  cbstep_fuel A c bdr δ β ρ (Ecase x l cl) i Rs r I ->
+  cbstep_fuel A c bdr δ β ρ (Ecase x l ((t, e) :: cl)) i Rs r I.
+Proof.
+  intros Hneq Hstep.
+  inv Hstep.
+  - apply CbstepF_OOT.
+  - apply CbstepF_Step; try assumption.
+    match goal with [Hc : cbstep _ _ _ _ _ _ (Ecase _ _ _) _ _ _ _ |- _] => inv Hc end.
+    eapply Cbstep_case; eauto.
+Qed.
 
 End AAM.
 
