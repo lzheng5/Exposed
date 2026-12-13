@@ -815,7 +815,6 @@ Proof.
       * apply Union_intror; apply Union_intror; exact H.
 Qed.
 
-(* TODO: swap parameters A goes first than c *)
 (* Invariants for Value Flow *)
 (* How a value held by the unit wearing `c` (with analysis result `A`) is
    approximated in the value set `avs`:
@@ -826,7 +825,7 @@ Qed.
      elimination;
    - a foreign value is approximated by `AVtop`, so that eliminating it is
      treated as an unknown elimination. *)
-Definition cflows (c : color) (A : analysis_result) (avs : avals) (v : clval) : Prop :=
+Definition cflows (A : analysis_result) (c : color) (avs : avals) (v : clval) : Prop :=
   match v with
   | CTAG _ _ (c', l) w =>
       (c' = c -> (* c is the defining unit *)
@@ -835,10 +834,10 @@ Definition cflows (c : color) (A : analysis_result) (avs : avals) (v : clval) : 
         (c' <> c -> AVtop \in avs) (* c is not the defining unit *)
   end.
 
-Lemma cflows_subset {c A avs avs' v} :
-  cflows c A avs v ->
+Lemma cflows_subset {A c avs avs' v} :
+  cflows A c avs v ->
   avs \subset avs' ->
-  cflows c A avs' v.
+  cflows A c avs' v.
 Proof.
   intros Hb Hsub.
   destruct v as [A' [c' l'] w]; unfold cflows in *.
@@ -854,7 +853,7 @@ Qed.
 (* Invariants for Variable Binding *)
 (* `cflows` specialised to the value set stored at address `a`. *)
 Definition cstored (A : analysis_result) (c : color) (a : addr) (v : clval) : Prop :=
-  cflows c A (ai_str A a) v.
+  cflows A c (ai_str A a) v.
 
 (* The variable `x` is bound in `β` at an address whose value set holds `v`.
    Stronger than `cstored`: it also requires `x` to be bound. *)
@@ -997,18 +996,18 @@ Qed.
 
 Lemma cstored_cflows {A c a v} :
   cstored A c a v ->
-  cflows c A (ai_str A a) v.
+  cflows A c (ai_str A a) v.
 Proof. intros H; exact H. Qed.
 
 Lemma cflows_cstored {A c a v} :
-  cflows c A (ai_str A a) v ->
+  cflows A c (ai_str A a) v ->
   cstored A c a v.
 Proof. intros H; exact H. Qed.
 
 Lemma cflows_fields {A c as_ vs avs} :
   Forall2 (cstored A c) as_ vs ->
   Forall (fun a => ai_str A a \subset avs) as_ ->
-  Forall (cflows c A avs) vs.
+  Forall (cflows A c avs) vs.
 Proof.
   intros H; induction H as [| a v as_ vs Hv Hvs IH]; intros Hsub; constructor.
   - eapply cflows_subset; [eapply cstored_cflows; exact Hv | exact (Forall_inv Hsub)].
@@ -1018,7 +1017,7 @@ Qed.
 Lemma cflows_fields_aeval {A c β ys vs avs} :
   Forall2 (cbinding A c β) ys vs ->
   Forall (fun y => aeval A β y \subset avs) ys ->
-  Forall (cflows c A avs) vs.
+  Forall (cflows A c avs) vs.
 Proof.
   intros H; induction H as [| y v ys vs [a [Ha Hv]] Hvs IH]; intros Hsub; constructor.
   - eapply cflows_subset; [exact Hv |].
@@ -1034,7 +1033,7 @@ Qed.
 Definition cresult (c : color) (A : analysis_result) (Rs : avals) (r : cres) : Prop :=
   match r with
   | COOT => True
-  | CRes v => cescaped c v /\ cflows c A Rs v
+  | CRes v => cescaped c v /\ cflows A c Rs v
   end.
 
 Lemma cresult_subset {c A Rs Rs' r} :
@@ -2692,9 +2691,9 @@ Section LRBase.
 
   (* A related value that flows into `avs` is approximated in `avs`: either by
      its own allocation site, or by `AVtop`. *)
-  Lemma V_cflows_approx_vals {i v1 v2 c A avs} :
+  Lemma V_cflows_approx_vals {i v1 v2 A c avs} :
     V i v1 v2 ->
-    cflows c A avs v2 ->
+    cflows A c avs v2 ->
     approx_vals avs v2.
   Proof.
     intros HV Hfl.

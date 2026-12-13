@@ -656,7 +656,7 @@ Section LRBase.
   Lemma V_exposed {c avs i v1 v2} :
     V i v1 v2 ->
     An.cescaped c v1 ->
-    An.cflows c (θ c) avs v1 ->
+    An.cflows (θ c) c avs v1 ->
     aexposed_avals (θ c) avs ->
     to_exposed v2.
   Proof.
@@ -693,7 +693,7 @@ Section LRBase.
   Lemma V_exposed_Forall {c avs i vs1 vs2} :
     Forall2 (V i) vs1 vs2 ->
     Forall (An.cescaped c) vs1 ->
-    Forall (An.cflows c (θ c) avs) vs1 ->
+    Forall (An.cflows (θ c) c avs) vs1 ->
     aexposed_avals (θ c) avs ->
     Forall to_exposed vs2.
   Proof.

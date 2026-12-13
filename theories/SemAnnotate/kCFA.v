@@ -884,7 +884,7 @@ Qed.
      elimination;
    - a foreign value is approximated by `AVtop`, so that eliminating it is
      treated as an unknown elimination. *)
-Definition cflows (c : color) (A : analysis_result) (avs : avals) (v : clval) : Prop :=
+Definition cflows (A : analysis_result) (c : color) (avs : avals) (v : clval) : Prop :=
   match v with
   | CTAG _ _ (c', l) w =>
       (c' = c -> (* c is the defining unit *)
@@ -893,10 +893,10 @@ Definition cflows (c : color) (A : analysis_result) (avs : avals) (v : clval) : 
         (c' <> c -> AVtop \in avs) (* c is not the defining unit *)
   end.
 
-Lemma cflows_subset {c A avs avs' v} :
-  cflows c A avs v ->
+Lemma cflows_subset {A c avs avs' v} :
+  cflows A c avs v ->
   avs \subset avs' ->
-  cflows c A avs' v.
+  cflows A c avs' v.
 Proof.
   intros Hb Hsub.
   destruct v as [A' [c' l'] w]; unfold cflows in *.
@@ -912,7 +912,7 @@ Qed.
 (* Invariants for Variable Binding *)
 (* `cflows` specialised to the value set of variable `x`. *)
 Definition cbinding (A : analysis_result) (c : color) (x : var) (δ : acalls) (v : clval) : Prop :=
-  cflows c A (ai_env A (x, δ)) v.
+  cflows A c (ai_env A (x, δ)) v.
 
 Definition cbinding_env (A : analysis_result) (c : color) (Γ : vars) (β : abenv) (ρ : cenv) : Prop :=
   forall x v, (x \in Γ) -> ρ ! x = Some v -> cbinding A c x (abenv_get β x) v.
@@ -1028,28 +1028,28 @@ Qed.
 
 Lemma cbinding_cflows {c A x δ v} :
   cbinding A c x δ v ->
-  cflows c A (ai_env A (x, δ)) v.
+  cflows A c (ai_env A (x, δ)) v.
 Proof. intros H; exact H. Qed.
 
-Lemma cflows_cbinding {c A x δ v} :
-  cflows c A (ai_env A (x, δ)) v ->
+Lemma cflows_cbinding {A c x δ v} :
+  cflows A c (ai_env A (x, δ)) v ->
   cbinding A c x δ v.
 Proof. intros H; exact H. Qed.
 
-Lemma cflows_fields {c A δ xs vs avs} :
+Lemma cflows_fields {A c δ xs vs avs} :
   Forall2 (fun x v => cbinding A c x δ v) xs vs ->
   Forall (fun x => ai_env A (x, δ) \subset avs) xs ->
-  Forall (cflows c A avs) vs.
+  Forall (cflows A c avs) vs.
 Proof.
   intros H; induction H as [| x v xs vs Hv Hvs IH]; intros Hsub; constructor.
   - eapply cflows_subset; [eapply cbinding_cflows; exact Hv | exact (Forall_inv Hsub)].
   - exact (IH (Forall_inv_tail Hsub)).
 Qed.
 
-Lemma cflows_fields_aeval {c A β ys vs avs} :
+Lemma cflows_fields_aeval {A c β ys vs avs} :
   Forall2 (fun y v => cbinding A c y (abenv_get β y) v) ys vs ->
   Forall (fun y => aeval A β y \subset avs) ys ->
-  Forall (cflows c A avs) vs.
+  Forall (cflows A c avs) vs.
 Proof.
   intros H; induction H as [| y v ys vs Hv Hvs IH]; intros Hsub; constructor.
   - eapply cflows_subset; [eapply cbinding_cflows; exact Hv | exact (Forall_inv Hsub)].
@@ -1064,7 +1064,7 @@ Qed.
 Definition cresult (c : color) (A : analysis_result) (Rs : avals) (r : cres) : Prop :=
   match r with
   | COOT => True
-  | CRes v => cescaped c v /\ cflows c A Rs v
+  | CRes v => cescaped c v /\ cflows A c Rs v
   end.
 
 Lemma cresult_subset {c A Rs Rs' r} :
@@ -1271,7 +1271,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : calls) (β
   forall {x l t ys k vs i Rs r I},
     get_list ys ρ = Some vs ->
     (* the fields flow into the field set of the site *)
-    Forall (cflows c A (ai_fld A l)) vs ->
+    Forall (cflows A c (ai_fld A l)) vs ->
     cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β) (M.set x (CTag A c l (CVconstr t vs)) ρ) k i Rs r I ->
     (AVconstr l t \in ai_env A (x, acalls_of c δ)) ->
     cbstep A c bdr δ β ρ (Econstr x l t ys k) i Rs r I
@@ -1621,7 +1621,7 @@ Section CbstepInversion.
     cbstep A c bdr δ β ρ (Econstr x l t ys k) j Rs r I ->
     exists vs,
       get_list ys ρ = Some vs /\
-        Forall (cflows c A (ai_fld A l)) vs /\
+        Forall (cflows A c (ai_fld A l)) vs /\
         cbstep_fuel A c bdr δ (abenv_set x (acalls_of c δ) β)
           (M.set x (CTag A c l (CVconstr t vs)) ρ) k j Rs r I /\
         (AVconstr l t \in ai_env A (x, acalls_of c δ)).
@@ -2254,7 +2254,7 @@ Section LRBase.
                   (* the fields invariants, w.r.t. the defining unit *)
                   Forall (approx_vals (ai_fld A2 l2)) vs2 /\
                   Forall (cescaped c2) vs2 /\
-                  Forall (cflows c2 A2 (ai_fld A2 l2)) vs2 /\
+                  Forall (cflows A2 c2 (ai_fld A2 l2)) vs2 /\
 
                   match i with
                   | 0 => True
@@ -2668,9 +2668,9 @@ Section LRBase.
 
   (* A related value that flows into `avs` is approximated in `avs`: either by
      its own allocation site, or by `AVtop`. *)
-  Lemma V_cflows_approx_vals {i v1 v2 c A avs} :
+  Lemma V_cflows_approx_vals {i v1 v2 A c avs} :
     V i v1 v2 ->
-    cflows c A avs v2 ->
+    cflows A c avs v2 ->
     approx_vals avs v2.
   Proof.
     intros HV Hfl.
@@ -2700,7 +2700,7 @@ Section LRBase.
     Forall2 (V i) vs1 vs2 ->
     Forall (approx_vals (ai_fld (θ c) l)) vs2 ->
     Forall (cescaped c) vs2 ->
-    Forall (cflows c (θ c) (ai_fld (θ c) l)) vs2 ->
+    Forall (cflows (θ c) c (ai_fld (θ c) l)) vs2 ->
     V i (Tag l (Vconstr t vs1)) (CTag (θ c) c l (CVconstr t vs2)).
   Proof.
     intros HVs Happ Hesc Hfl.
@@ -2721,7 +2721,7 @@ Section LRBase.
       v2 = CTag (θ c2) c2 l (CVconstr t vs2) /\
         Forall (approx_vals (ai_fld (θ c2) l)) vs2 /\
         Forall (cescaped c2) vs2 /\
-        Forall (cflows c2 (θ c2) (ai_fld (θ c2) l)) vs2 /\
+        Forall (cflows (θ c2) c2 (ai_fld (θ c2) l)) vs2 /\
         match i with
         | 0 => True
         | S i0 => Forall2 (V i0) vs1 vs2
@@ -2956,7 +2956,7 @@ Section Compat.
   Lemma cescaped_handover {θ c avs v} :
     wf_cval θ v ->
     cescaped c v ->
-    cflows c (θ c) avs v ->
+    cflows (θ c) c avs v ->
     approx_vals avs v ->
     avs \subset ai_esc (θ c) ->
     forall c1, cescaped c1 v.
@@ -3030,7 +3030,7 @@ Section Compat.
     wf_cval θ v ->
     cescaped c v ->
     AVtop \in avs ->
-    cflows c1 (θ c1) avs v.
+    cflows (θ c1) c1 avs v.
   Proof.
     intros Hneq Hwf Hesc Htop.
     destruct v as [A' [c' l'] w].
