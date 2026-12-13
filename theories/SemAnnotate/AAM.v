@@ -1498,11 +1498,6 @@ Section CbstepInversion.
 
 End CbstepInversion.
 
-Lemma cbstep_fuel_cboundary_res A c δ β ρ e i Rs r I :
-  cbstep_fuel A c true δ β ρ e i Rs r I ->
-  cboundary_res r.
-Proof. intros. inv H; fcrush. Qed.
-
 Lemma cbstep_deterministic_aux v v' {A I I' c bdr δ β ρ e i i' Rs r r'}:
   cbstep A c bdr δ β ρ e i Rs r I ->
   cbstep A c bdr δ β ρ e i' Rs r' I' ->
@@ -1688,6 +1683,564 @@ Proof.
   - apply CbstepF_Step; try assumption.
     match goal with [Hc : cbstep _ _ _ _ _ _ (Ecase _ _ _) _ _ _ _ |- _] => inv Hc end.
     eapply Cbstep_case; eauto.
+Qed.
+
+Lemma cbstep_fuel_cboundary_res A c δ β ρ e i Rs r I :
+  cbstep_fuel A c true δ β ρ e i Rs r I ->
+  cboundary_res r.
+Proof. intros. inv H; fcrush. Qed.
+
+Lemma cbstep_fuel_approx_res A c bdr δ β ρ e i Rs r I :
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  approx_res Rs r.
+Proof. intros H. inv H; eauto. Qed.
+
+Lemma cbstep_fuel_cresult A c bdr δ β ρ e i Rs r I :
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  cresult c A Rs r.
+Proof. intros Hstep. inv Hstep; [exact I | assumption]. Qed.
+
+(* Analysis Context *)
+Definition analysis_context := color -> analysis_result.
+
+(* Every unit's analysis result must be closed under what the context may do
+   with the values it hands out. *)
+Definition analysis_context_escape_ok (Θ : analysis_context) : Prop :=
+  forall c, escapes_ok (Θ c).
+
+(* Well-formed Value and Environment w.r.t. an Analysis Context *)
+(* Every tag occurring in a value, or in an environment, assigns to its color
+   the analysis result that `Θ` prescribes for it. *)
+Inductive wf_cval (Θ : analysis_context) : clval -> Prop :=
+| WF_TAG :
+  forall A c l v,
+    Θ c = A ->
+    wf_cval' Θ v ->
+    wf_cval Θ (CTag A c l v)
+
+with wf_cval' (Θ : analysis_context) : cval -> Prop :=
+| WF_CVfun :
+  forall f β ρ xs e,
+    wf_cenv Θ ρ ->
+    wf_cval' Θ (CVfun f β ρ xs e)
+
+| WF_CVconstr_nil :
+  forall t,
+    wf_cval' Θ (CVconstr t [] [])
+
+| WF_CVconstr :
+  forall t v vs a as_,
+    wf_cval Θ v ->
+    wf_cval' Θ (CVconstr t as_ vs) ->
+    wf_cval' Θ (CVconstr t (a :: as_) (v :: vs))
+
+with wf_cenv (Θ : analysis_context) : cenv -> Prop :=
+| WF_cenv :
+  forall ρ,
+    (forall x v, ρ ! x = Some v -> wf_cval Θ v) ->
+    wf_cenv Θ ρ.
+
+Hint Constructors wf_cval : core.
+Hint Constructors wf_cval' : core.
+Hint Constructors wf_cenv : core.
+
+Scheme wf_cval_mut := Induction for wf_cval Sort Prop
+with wf_cval'_mut := Induction for wf_cval' Sort Prop
+with wf_cenv_mut := Induction for wf_cenv Sort Prop.
+
+(* A result is well-formed if it is out of time, or returns a well-formed value. *)
+Inductive wf_cres (Θ : analysis_context) : cres -> Prop :=
+| WF_COOT :
+  wf_cres Θ COOT
+
+| WF_CRes :
+  forall v,
+    wf_cval Θ v ->
+    wf_cres Θ (CRes v).
+
+Hint Constructors wf_cres : core.
+
+(* Inversion *)
+Lemma wf_cval_CTag_inv {Θ A c l v} :
+  wf_cval Θ (CTag A c l v) ->
+  (Θ c = A) /\ wf_cval' Θ v.
+Proof. intros Hwf; inv Hwf; split; eauto. Qed.
+
+Lemma wf_cval_CVfun_inv {Θ f β ρ xs e} :
+  wf_cval' Θ (CVfun f β ρ xs e) ->
+  wf_cenv Θ ρ.
+Proof. intros Hwf; inv Hwf; assumption. Qed.
+
+Lemma wf_cval'_CVconstr {Θ t as_ vs} :
+  Forall (wf_cval Θ) vs ->
+  length as_ = length vs ->
+  wf_cval' Θ (CVconstr t as_ vs).
+Proof.
+  intros H.
+  revert as_.
+  induction H; intros.
+  - rewrite length_zero_iff_nil in H; subst.
+    apply WF_CVconstr_nil.
+  - destruct as_; simpl in *; try discriminate.
+    inv H1.
+    eapply WF_CVconstr; eauto.
+Qed.
+
+Lemma wf_cval'_CVconstr_inv {Θ t as_ vs} :
+  wf_cval' Θ (CVconstr t as_ vs) ->
+  Forall (wf_cval Θ) vs /\ length as_ = length vs.
+Proof.
+  revert as_.
+  induction vs as [| v vs IH]; intros as_ Hwf; inv Hwf; split; fcrush.
+Qed.
+
+Lemma wf_cres_wf_cval {Θ v} :
+  wf_cres Θ (CRes v) ->
+  wf_cval Θ v.
+Proof. intros Hwf; inv Hwf; assumption. Qed.
+
+(* `wf_cenv` is preserved by the environment operations of the semantics *)
+Lemma wf_cenv_get {Θ ρ} :
+  wf_cenv Θ ρ ->
+  forall x v,
+    ρ ! x = Some v ->
+    wf_cval Θ v.
+Proof. fcrush. Qed.
+
+Lemma wf_cenv_get_list {Θ ρ} :
+  wf_cenv Θ ρ ->
+  forall xs vs,
+    get_list xs ρ = Some vs ->
+    Forall (wf_cval Θ) vs.
+Proof.
+  intros Henv xs.
+  induction xs as [| x xs IHxs]; simpl; intros vs Hget; fcrush.
+Qed.
+
+Lemma wf_cenv_set {Θ ρ} x v :
+  wf_cenv Θ ρ ->
+  wf_cval Θ v ->
+  wf_cenv Θ (M.set x v ρ).
+Proof.
+  intros Henv Hv.
+  inv Henv.
+  constructor; intros y w Hget.
+  destruct (M.elt_eq x y); subst.
+  - rewrite M.gss in *; fcrush.
+  - rewrite M.gso in *; fcrush.
+Qed.
+
+Lemma wf_cenv_set_lists {Θ} :
+  forall ρ,
+    wf_cenv Θ ρ ->
+    forall vs xs ρ',
+      Forall (wf_cval Θ) vs ->
+      set_lists xs vs ρ = Some ρ' ->
+      wf_cenv Θ ρ'.
+Proof.
+  intros ρ Henv vs.
+  induction vs as [| v vs IHvs]; intros xs ρ' Hvs Hset.
+  - destruct xs as [| x xs]; simpl in Hset; [| discriminate Hset].
+    inv Hset; assumption.
+  - destruct xs as [| x xs]; simpl in Hset; [discriminate Hset |].
+    destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heqρ''; [| discriminate Hset].
+    inv Hset.
+    inv Hvs.
+    match goal with
+    | [Hv : wf_cval Θ v, Hvs' : Forall (wf_cval Θ) vs |- _] =>
+        exact (wf_cenv_set x v (IHvs xs ρ'' Hvs' Heqρ'') Hv)
+    end.
+Qed.
+
+(* A result returned into a return set that escapes crosses the boundary:
+   - a value of the unit itself is either approximated in `Rs` by its own
+     allocation site, hence in `ai_esc`, or has escaped already;
+   - a foreign value has escaped from its own unit. *)
+Lemma cresult_cboundary Θ c Rs r :
+  wf_cres Θ r ->
+  cresult c (Θ c) Rs r ->
+  Rs \subset ai_esc (Θ c) ->
+  cboundary_res r.
+Proof.
+  intros Hwf Hok Hsub.
+  destruct r as [| v]; [exact I |].
+  destruct v as [A' [c' l'] w].
+  pose proof (wf_cval_CTag_inv (wf_cres_wf_cval Hwf)) as [HA' _].
+  subst A'.
+  destruct Hok as [Hesc [Hown _]].
+  destruct (Nat.eq_dec c' c) as [Heq | Hneq].
+  - subst c'.
+    destruct (Hown eq_refl) as [Hin | [Hin _]];
+      [ exact (Hsub _ Hin) | exact Hin ].
+  - exact (Hesc Hneq).
+Qed.
+
+Lemma cbstep_fuel_approx_int A c bdr δ β ρ e i Rs r I :
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  approx_int c (ai_int A) I.
+Proof.
+  intros H. inv H; eauto.
+  eapply approx_int_empty; eauto.
+Qed.
+
+
+(* The callee's entry environment is well-formed, and the callee runs under
+   the analysis result that `Θ` prescribes for its color. *)
+Lemma wf_cenv_callee {Θ ρ f A' c' l' f' β' ρ' xs' e xs vs ρ''} :
+  wf_cenv Θ ρ ->
+  M.get f ρ = Some (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ->
+  get_list xs ρ = Some vs ->
+  set_lists xs' vs (M.set f' (CTag A' c' l' (CVfun f' β' ρ' xs' e)) ρ') = Some ρ'' ->
+  Θ c' = A' /\ wf_cenv Θ ρ''.
+Proof.
+  intros Henv Hget Hgetl Hset.
+  pose proof (wf_cenv_get Henv _ _ Hget) as Hvf.
+  destruct (wf_cval_CTag_inv Hvf) as [HΘ' Hvf'].
+  pose proof (wf_cval_CVfun_inv Hvf') as Henv'.
+  split; [exact HΘ' |].
+  refine (wf_cenv_set_lists _ _ _ _ _ _ Hset);
+    [ apply wf_cenv_set; [exact Henv' | exact Hvf]
+    | exact (wf_cenv_get_list Henv _ _ Hgetl) ].
+Qed.
+
+(* Well-formedness does not depend on `acheck`: a foreign callee runs under its
+   own analysis result, for which no `acheck` is available, so the induction
+   is carried out without it. *)
+Lemma cbstep_wf_cres_aux Θ :
+  forall A c bdr δ β ρ e i Rs r I,
+    cbstep A c bdr δ β ρ e i Rs r I ->
+    Θ c = A ->
+    wf_cenv Θ ρ ->
+    wf_cres Θ r.
+Proof.
+  intros A c bdr δ β ρ e i Rs r I Hstep.
+  induction Hstep using cbstep_ind' with
+    (P := fun A c bdr δ β ρ e i Rs r I => Θ c = A -> wf_cenv Θ ρ -> wf_cres Θ r)
+    (P0 := fun A c bdr δ β ρ e i Rs r I => Θ c = A -> wf_cenv Θ ρ -> wf_cres Θ r);
+    intros HΘ Henv.
+  - (* Cbstep_ret *)
+    constructor.
+    eapply wf_cenv_get; eauto.
+  - (* Cbstep_fun: the new closure is tagged with `A = Θ c` *)
+    apply IHHstep; [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    constructor; [exact HΘ |].
+    constructor; exact Henv.
+  - (* Cbstep_app_External: the callee runs under its own tag `A' = Θ c'` *)
+    match goal with
+    | [Hget : M.get ?f ρ = Some ?vf |- _] =>
+        pose proof (wf_cenv_get Henv f vf Hget) as Hvf
+    end.
+    destruct (wf_cval_CTag_inv Hvf) as [HΘ' Hvf'].
+    pose proof (wf_cval_CVfun_inv Hvf') as Henv'.
+    apply IHHstep; [exact HΘ' |].
+    match goal with
+    | [Hgetl : get_list _ ρ = Some _, Hset : set_lists _ _ _ = Some _ |- _] =>
+        refine (wf_cenv_set_lists _ _ _ _ _ _ Hset);
+        [ apply wf_cenv_set; [exact Henv' | exact Hvf]
+        | exact (wf_cenv_get_list Henv _ _ Hgetl) ]
+    end.
+  - (* Cbstep_app_Internal: the callee runs under `A = Θ c` *)
+    match goal with
+    | [Hget : M.get ?f ρ = Some ?vf |- _] =>
+        pose proof (wf_cenv_get Henv f vf Hget) as Hvf
+    end.
+    destruct (wf_cval_CTag_inv Hvf) as [HΘ' Hvf'].
+    pose proof (wf_cval_CVfun_inv Hvf') as Henv'.
+    apply IHHstep; [exact HΘ' |].
+    match goal with
+    | [Hgetl : get_list _ ρ = Some _, Hset : set_lists _ _ _ = Some _ |- _] =>
+        refine (wf_cenv_set_lists _ _ _ _ _ _ Hset);
+        [ apply wf_cenv_set; [exact Henv' | exact Hvf]
+        | exact (wf_cenv_get_list Henv _ _ Hgetl) ]
+    end.
+  - (* Cbstep_letapp_External_Res: the callee runs under its own tag `A' = Θ c'`,
+       then the continuation binds its (well-formed) result *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    match goal with
+    | [IH : _ |- _] => pose proof (IH HΘ' Henv') as Hwfv
+    end.
+    match goal with
+    | [IH : _ |- _] => exact (IH HΘ (wf_cenv_set _ _ Henv (wf_cres_wf_cval Hwfv)))
+    end.
+  - (* Cbstep_letapp_External_OOT *)
+    constructor.
+  - (* Cbstep_letapp_Internal_Res: the callee runs under `A = Θ c` *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    match goal with
+    | [IH : _ |- _] => pose proof (IH HΘ' Henv') as Hwfv
+    end.
+    match goal with
+    | [IH : _ |- _] => exact (IH HΘ (wf_cenv_set _ _ Henv (wf_cres_wf_cval Hwfv)))
+    end.
+  - (* Cbstep_letapp_Internal_OOT *)
+    constructor.
+  - (* Cbstep_constr: the new constructor is tagged with `A = Θ c` *)
+    apply IHHstep; [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    constructor; [exact HΘ |].
+    apply wf_cval'_CVconstr.
+    eapply wf_cenv_get_list; eauto.
+    erewrite <- (get_list_length_eq ys as_); eauto.
+    erewrite <- (get_list_length_eq ys vs); eauto.
+
+  - (* Cbstep_proj: the projected field agrees with Θ *)
+    apply IHHstep; [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    match goal with
+    | [Hget : M.get _ ρ = Some (CTag _ _ _ (CVconstr _ _ _)),
+       Hnth : nth_error _ _ = Some _ |- _] =>
+        pose proof (wf_cenv_get Henv _ _ Hget) as Hwf;
+        destruct (wf_cval_CTag_inv Hwf) as [_ Hwf'];
+        destruct (wf_cval'_CVconstr_inv Hwf') as [Hwf'' _];
+        exact (Forall_nth_error Hnth Hwf'')
+    end.
+  - (* Cbstep_case *)
+    apply IHHstep; [exact HΘ | exact Henv].
+  - (* CbstepF_OOT *)
+    constructor.
+  - (* CbstepF_Step *)
+    apply IHHstep; [exact HΘ | exact Henv].
+Qed.
+
+(* A returned value agrees with Θ as well. *)
+Lemma cbstep_wf_cres Θ :
+  forall A c bdr δ β ρ e i Rs r I,
+    cbstep A c bdr δ β ρ e i Rs r I ->
+    Θ c = A ->
+    wf_cenv Θ ρ ->
+    wf_cres Θ r.
+Proof.
+  intros A c bdr ρ e i Rs r I Hstep.
+  eauto using cbstep_wf_cres_aux.
+Qed.
+
+Lemma cbstep_fuel_wf_cres Θ A c bdr δ β ρ e i Rs r I :
+  Θ c = A ->
+  wf_cenv Θ ρ ->
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  wf_cres Θ r.
+Proof.
+  intros HΘ Henv Hstep.
+  inv Hstep.
+  - constructor.
+  - eapply cbstep_wf_cres_aux; eauto.
+Qed.
+
+
+(* Interactions collected under a unit are approximated from the point of view
+   of every *other* unit: an interaction in which another unit `c'` takes part
+   is either produced by a foreign call into one of its closures, whose callee
+   side is checked by `Cbstep_app_External` (resp. `Cbstep_letapp_External_*`),
+   or by code of `c'` itself, which is checked by the `CbstepF_Step` of the
+   nested run under `c'`.  The result is shown well-formed along the way: the
+   continuation of a call binding its result runs with that result bound. *)
+Lemma cbstep_wf_approx_int_handover_aux Θ :
+  forall A c bdr δ β ρ e i Rs r I,
+    cbstep A c bdr δ β ρ e i Rs r I ->
+    Θ c = A ->
+    wf_cenv Θ ρ ->
+    wf_cres Θ r /\ (forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I).
+Proof.
+  intros A c bdr δ β ρ e i Rs r I Hstep.
+  induction Hstep using cbstep_ind' with
+    (P := fun A c bdr δ β ρ e i Rs r I =>
+            Θ c = A -> wf_cenv Θ ρ ->
+            wf_cres Θ r /\ (forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I))
+    (P0 := fun A c bdr δ β ρ e i Rs r I =>
+             Θ c = A -> wf_cenv Θ ρ ->
+             wf_cres Θ r /\ (forall c', approx_int c' (ai_int (Θ c')) I));
+    intros HΘ Henv.
+  - (* Cbstep_ret *)
+    split; [constructor; eapply wf_cenv_get; eauto | intros c' _; apply approx_int_empty].
+  - (* Cbstep_fun *)
+    refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
+      [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    constructor; [exact HΘ |].
+    constructor; exact Henv.
+  - (* Cbstep_app_External: the edge is checked on the callee's side *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [Hwf Hh].
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    subst.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; subst c''; auto.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_app_Internal: the edge does not involve other units *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [Hwf Hh].
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_External_Res: as `Cbstep_app_External`, then the
+       continuation runs with the (well-formed) result bound *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    match goal with
+    | [IH : _ |- _] => destruct (IH HΘ' Henv') as [Hwfv Hh1]
+    end.
+    match goal with
+    | [IH : _ |- _] =>
+        destruct (IH HΘ (wf_cenv_set _ _ Henv (wf_cres_wf_cval Hwfv))) as [Hwf Hh2]
+    end.
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    subst.
+    apply approx_int_union; [| exact (Hh2 c'')].
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh1 c'')].
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; subst c''; auto.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_External_OOT *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [_ Hh].
+    split; [constructor |].
+    intros c'' Hc''.
+    subst.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; subst c''; auto.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_Internal_Res: as `Cbstep_app_Internal`, then the
+       continuation runs with the (well-formed) result bound *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    match goal with
+    | [IH : _ |- _] => destruct (IH HΘ' Henv') as [Hwfv Hh1]
+    end.
+    match goal with
+    | [IH : _ |- _] =>
+        destruct (IH HΘ (wf_cenv_set _ _ Henv (wf_cres_wf_cval Hwfv))) as [Hwf Hh2]
+    end.
+    split; [exact Hwf |].
+    intros c'' Hc''.
+    apply approx_int_union; [| exact (Hh2 c'')].
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh1 c'')].
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_letapp_Internal_OOT *)
+    match goal with
+    | [Hget : M.get _ ρ = Some _, Hgetl : get_list _ ρ = Some _,
+       Hset : set_lists _ _ _ = Some _ |- _] =>
+        destruct (wf_cenv_callee Henv Hget Hgetl Hset) as [HΘ' Henv']
+    end.
+    destruct (IHHstep HΘ' Henv') as [_ Hh].
+    split; [constructor |].
+    intros c'' Hc''.
+    apply approx_int_add; [apply approx_int_singleton | exact (Hh c'')].
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros Heq _; exfalso; apply Hc''; symmetry; exact Heq.
+    + intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq.
+  - (* Cbstep_constr *)
+    refine (let H := IHHstep _ _ in conj (proj1 H) (fun c' _ => proj2 H c'));
+      [exact HΘ |].
+    apply wf_cenv_set; [exact Henv |].
+    constructor; [exact HΘ |].
+    apply wf_cval'_CVconstr.
+    eapply wf_cenv_get_list; eauto.
+    erewrite <- (get_list_length_eq ys as_); eauto.
+    erewrite <- (get_list_length_eq ys vs); eauto.
+  - (* Cbstep_proj: the edge is checked on the side of the constructor's unit *)
+    match goal with
+    | [Hget : M.get _ ρ = Some (CTag ?A' ?c' ?l' (CVconstr _ _ _)),
+       Hnth : nth_error _ _ = Some _,
+       Hext : ?c' <> _ -> _ |- _] =>
+        pose proof (wf_cenv_get Henv _ _ Hget) as Hwf;
+        destruct (wf_cval_CTag_inv Hwf) as [HΘ' Hwf'];
+        pose proof (Forall_nth_error Hnth (proj1 (wf_cval'_CVconstr_inv Hwf'))) as Hwfv;
+        destruct (IHHstep HΘ (wf_cenv_set _ _ Henv Hwfv)) as [Hwfr Hh];
+        split; [exact Hwfr |];
+        intros c'' Hc'';
+        apply approx_int_add;
+        [ apply approx_int_singleton;
+          [ intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq
+          | intros Heq _; subst c''; rewrite HΘ'; exact (proj2 (Hext Hc''))
+          | intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq ]
+        | exact (Hh c'') ]
+    end.
+  - (* Cbstep_case: the edge is checked on the side of the constructor's unit *)
+    match goal with
+    | [Hget : M.get _ ρ = Some (CTag ?A' ?c' ?l' (CVconstr _ _ _)),
+       Hext : ?c' <> _ -> _ |- _] =>
+        pose proof (wf_cenv_get Henv _ _ Hget) as Hwf;
+        destruct (wf_cval_CTag_inv Hwf) as [HΘ' _];
+        destruct (IHHstep HΘ Henv) as [Hwfr Hh];
+        split; [exact Hwfr |];
+        intros c'' Hc'';
+        apply approx_int_add;
+        [ apply approx_int_singleton;
+          [ intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq
+          | intros Heq _; subst c''; rewrite HΘ'; exact (proj2 (Hext Hc''))
+          | intros _ Heq; exfalso; apply Hc''; symmetry; exact Heq ]
+        | exact (Hh c'') ]
+    end.
+  - (* CbstepF_OOT *)
+    split; [constructor | intros c'; apply approx_int_empty].
+  - (* CbstepF_Step: the unit itself checks its own view *)
+    destruct (IHHstep HΘ Henv) as [Hwf Hh].
+    split; [exact Hwf |].
+    intros c'.
+    destruct (Nat.eq_dec c' c) as [Heq | Hneq].
+    + subst c'; rewrite HΘ; assumption.
+    + exact (Hh c' Hneq).
+Qed.
+
+Lemma cbstep_approx_int_handover_aux Θ :
+  forall A c bdr δ β ρ e i Rs r I,
+    cbstep A c bdr δ β ρ e i Rs r I ->
+    Θ c = A ->
+    wf_cenv Θ ρ ->
+    forall c', c' <> c -> approx_int c' (ai_int (Θ c')) I.
+Proof.
+  intros A c bdr δ β ρ e i Rs r I Hstep HΘ Henv.
+  exact (proj2 (cbstep_wf_approx_int_handover_aux Θ A c bdr δ β ρ e i Rs r I Hstep HΘ Henv)).
+Qed.
+
+Lemma cbstep_fuel_approx_int_handover Θ A c bdr δ β ρ e i Rs r I :
+  Θ c = A ->
+  wf_cenv Θ ρ ->
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  forall c', approx_int c' (ai_int (Θ c')) I.
+Proof.
+  intros HΘ Henv Hstep c'.
+  destruct Hstep as [e' Rs' | e' i' Rs' r' I' Hcb _ Hint].
+  - apply approx_int_empty.
+  - destruct (Nat.eq_dec c' c) as [Heq | Hneq].
+    + fcrush.
+    + eapply cbstep_approx_int_handover_aux; eauto.
 Qed.
 
 End AAM.

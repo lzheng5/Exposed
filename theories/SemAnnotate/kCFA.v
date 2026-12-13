@@ -1675,6 +1675,16 @@ Lemma cbstep_fuel_cboundary_res A c δ β ρ e i Rs r I :
   cboundary_res r.
 Proof. intros. inv H; fcrush. Qed.
 
+Lemma cbstep_fuel_approx_res A c bdr δ β ρ e i Rs r I :
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  approx_res Rs r.
+Proof. intros H. inv H; eauto. Qed.
+
+Lemma cbstep_fuel_cresult A c bdr δ β ρ e i Rs r I :
+  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
+  cresult c A Rs r.
+Proof. intros Hstep. inv Hstep; [exact I | assumption]. Qed.
+
 (* Analysis Context *)
 Definition analysis_context := color -> analysis_result.
 
@@ -1821,16 +1831,6 @@ Proof.
         exact (wf_cenv_set x v (IHvs xs ρ'' Hvs' Heqρ'') Hv)
     end.
 Qed.
-
-Lemma cbstep_fuel_approx_res A c bdr δ β ρ e i Rs r I :
-  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
-  approx_res Rs r.
-Proof. intros H. inv H; eauto. Qed.
-
-Lemma cbstep_fuel_cresult A c bdr δ β ρ e i Rs r I :
-  cbstep_fuel A c bdr δ β ρ e i Rs r I ->
-  cresult c A Rs r.
-Proof. intros Hstep. inv Hstep; [exact I | assumption]. Qed.
 
 (* A result returned into a return set that escapes crosses the boundary:
    - a value of the unit itself is either approximated in `Rs` by its own
