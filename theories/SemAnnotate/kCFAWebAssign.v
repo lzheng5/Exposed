@@ -1079,7 +1079,7 @@ Section Compat.
           [ exact (An.wf_cenv_get_list (G_wf_cenv_l _ _ HG) _ _ Hgl1)
           | exact Hesc_args
           | exact Hparams
-          | exact Hset1 ]. }
+          | eapply set_lists_length_eq; eauto ]. }
       (* the arguments escape, hence are exposed *)
       pose proof (V_exposed_Forall_escaped θ ω Hω Hneqc HVs Hesc_args Hesc_args') as Hexvs2.
 

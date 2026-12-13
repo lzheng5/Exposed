@@ -3040,6 +3040,189 @@ Section Compat.
         eapply R_mono; eauto; lia.
   Qed.
 
+  (* A value that the unit `c` hands over to another unit `c1`, through a
+     variable whose value set escapes, has escaped from its own unit:
+     - if it belongs to `c1`, there is nothing to show;
+     - if it belongs to `c`, its exact site is in the value set of the
+       variable, hence in `ai_esc (θ c)`, unless it had escaped already;
+     - if it belongs to a third unit, it had escaped already. *)
+  Lemma cescaped_handover {θ c avs v} :
+    wf_cval θ v ->
+    cescaped c v ->
+    cflows (θ c) c avs v ->
+    approx_vals avs v ->
+    avs \subset ai_esc (θ c) ->
+    forall c1, cescaped c1 v.
+  Proof.
+    intros Hwf Hesc Hfl Happrox Hsub c1.
+    destruct v as [A' [c' l'] w].
+    pose proof (wf_cval_CTag_inv Hwf) as [HA' _]; subst.
+    destruct (Nat.eq_dec c' c1) as [Heq1 | Hneq1].
+    - (* c1 is the defining unit *)
+      subst c'.
+      eauto using cescaped_defining.
+    - destruct (Nat.eq_dec c' c) as [Heqc | Hneqc].
+      + (* c is the defining unit: the value flows through `avs`, which escapes *)
+        subst c'.
+        unfold cescaped; intros _.
+        unfold cflows in Hfl.
+        destruct Hfl as [Hown _].
+        destruct (Hown eq_refl) as [Hin | [Hin _]].
+        * exact (Hsub _ Hin).
+        * exact Hin.
+      + (* the value belongs to a third unit: it had escaped already *)
+        unfold cescaped in *; intros _.
+        exact (Hesc Hneqc).
+  Qed.
+
+  Lemma cescaped_handover_list {θ c c1 Γ β ρ xs vs} :
+    wf_cenv θ ρ ->
+    cescaped_env c Γ ρ ->
+    cbinding_env (θ c) c Γ β ρ ->
+    approx_env Γ (θ c) β ρ ->
+    FromList xs \subset Γ ->
+    Forall (fun x => aeval (θ c) β x \subset ai_esc (θ c)) xs ->
+    get_list xs ρ = Some vs ->
+    Forall (cescaped c1) vs.
+  Proof.
+    intros Hwf Hesc Hbind Happrox HΓ Hsub.
+    revert vs HΓ.
+    induction Hsub as [| x xs Hxsub Hsub IH]; simpl; intros vs HΓ Hget.
+    - inv Hget; constructor.
+    - destruct (M.get x ρ) as [v |] eqn:Hx; [| discriminate Hget].
+      destruct (get_list xs ρ) as [vs' |] eqn:Hxs; [| discriminate Hget].
+      inv Hget.
+      assert (HxΓ : x \in Γ) by (apply HΓ; left; reflexivity).
+      constructor.
+      + eapply (@cescaped_handover _ c).
+        * eapply wf_cenv_get; [exact Hwf | exact Hx].
+        * eapply cescaped_env_get; [exact Hesc | exact HxΓ | exact Hx].
+        * eapply cbinding_cflows; eauto.
+        * eapply approx_env_get; [exact Happrox | exact HxΓ | exact Hx].
+        * exact Hxsub.
+      + eapply IH; eauto.
+        intros y Hy; apply HΓ; right; exact Hy.
+  Qed.
+
+  Lemma G_cescaped_handover_list {θ c c1 i Γ ρ1 β2 ρ2 xs vs} :
+    G θ c i Γ ρ1 β2 ρ2 ->
+    FromList xs \subset Γ ->
+    Forall (fun x => aeval (θ c) β2 x \subset ai_esc (θ c)) xs ->
+    get_list xs ρ2 = Some vs ->
+    Forall (cescaped c1) vs.
+  Proof.
+    intros HG.
+    eapply cescaped_handover_list;
+      [ eapply G_wf_cenv_r | eapply G_cescaped_env
+      | eapply G_cbinding_env | eapply G_approx_env ]; eauto.
+  Qed.
+
+  (* `cbinding_handover` over an arbitrary value set `avs` holding `AVtop`. *)
+  Lemma cflows_handover {θ c c1 avs v} :
+    c1 <> c ->
+    wf_cval θ v ->
+    cescaped c v ->
+    AVtop \in avs ->
+    cflows (θ c1) c1 avs v.
+  Proof.
+    intros Hneq Hwf Hesc Htop.
+    destruct v as [A' [c' l'] w].
+    pose proof (wf_cval_CTag_inv Hwf) as [HA' _].
+    subst A'.
+    unfold cflows, cescaped in *.
+    split.
+    - intros Heq; subst c'.
+      right; split; [apply Hesc; exact Hneq | exact Htop].
+    - intros _; exact Htop.
+  Qed.
+
+  Lemma cstored_handover {θ c c1 a v} :
+    c1 <> c ->
+    wf_cval θ v ->
+    cescaped c v ->
+    AVtop \in ai_str (θ c1) a ->
+    cstored (θ c1) c1 a v.
+  Proof.
+    intros Hneq Hwf Hesc Htop.
+    eapply cflows_cstored; eauto.
+    eapply cflows_handover; eauto.
+  Qed.
+
+  (* A value handed over by the unit `c` to another unit `c1`, at a parameter
+     whose value set contains `AVtop`, is bound as `cbinding` requires:
+     - a closure of `c1` itself comes back from the context, so it has escaped
+       from `c1` and `AVtop` stands for it at the parameter;
+     - any other value is foreign to `c1`, hence approximated by `AVtop`. *)
+  Lemma cbinding_handover {θ a c c1 x β v} :
+    c1 <> c ->
+    wf_cval θ v ->
+    cescaped c v ->
+    abenv_get β x = Some a ->
+    AVtop \in ai_str (θ c1) a ->
+    cbinding (θ c1) c1 β x v.
+  Proof.
+    intros Hneq Hwf Hesc Habenv Htop.
+    unfold cbinding.
+    eexists; split; eauto.
+    eapply cstored_handover; eauto.
+  Qed.
+
+  (* The parameters [xs] are read in the callee's scope
+     [abenv_set_list xs δ β], where each of them is bound in the entry
+     context [δ]; this is the form `escapes_ok` provides. *)
+  Lemma cbinding_handover_list {θ c c1 xs vs δ β} :
+    c1 <> c ->
+    Forall (wf_cval θ) vs ->
+    Forall (cescaped c) vs ->
+    (forall x,
+        List.In x xs ->
+        AVtop \in ai_str (θ c1) (alloc x δ)) ->
+    (forall x,
+        List.In x xs ->
+        abenv_get β x = Some (alloc x δ)) ->
+    length xs = length vs ->
+    Forall2 (cbinding (θ c1) c1 β) xs vs.
+  Proof.
+    intros Hneq Hwf Hesc Htop Hbeta Hlen.
+    revert vs Hwf Hesc Htop Hbeta Hlen.
+    induction xs as [| x xs IH]; intros vs Hwf Hesc Htop Hbeta Hlen; simpl in Hlen.
+    - destruct vs as [| v vs]; [constructor | discriminate Hlen].
+    - destruct vs as [| v vs]; [discriminate Hlen |].
+      inv Hwf; inv Hesc.
+      constructor.
+      + eapply cbinding_handover; eauto.
+        eapply Hbeta; eauto.
+        eapply in_eq; eauto.
+        eapply Htop; eauto.
+        eapply in_eq; eauto.
+      + eapply IH; eauto; intros.
+        apply Htop; eauto. right; auto.
+        apply Hbeta; eauto. right; auto.
+  Qed.
+
+  (* A result returned by the unit `c` into an escaping return set `Rs1` is
+     handed over to the unit `c1`, which receives it into `Rs` as an unknown
+     value (`AVtop ∈ Rs`). *)
+  Lemma cresult_handover {θ c c1 Rs1 Rs r} :
+    c1 <> c ->
+    wf_cres θ r ->
+    approx_res Rs1 r ->
+    cresult c (θ c) Rs1 r ->
+    Rs1 \subset ai_esc (θ c) ->
+    AVtop \in Rs ->
+    cresult c1 (θ c1) Rs r.
+  Proof.
+    intros Hneq Hwf Happrox Hok Hsub Htop.
+    destruct r as [| v]; [exact I |].
+    pose proof (wf_cres_wf_cval Hwf) as Hwfv.
+    destruct Hok as [Hesc Hfl].
+    assert (Happrox_v : approx_vals Rs1 v)
+      by (inv Happrox; eexists; split; eauto).
+    split.
+    - exact (cescaped_handover Hwfv Hesc Hfl Happrox_v Hsub c1).
+    - exact (cflows_handover Hneq Hwfv Hesc Htop).
+  Qed.
+
 End Compat.
 
 End AAM.

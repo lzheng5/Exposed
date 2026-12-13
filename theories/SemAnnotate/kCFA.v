@@ -3063,31 +3063,31 @@ Section Compat.
   (* The parameters [xs] are read in the callee's scope
      [abenv_set_list xs δ β], where each of them is bound in the entry
      context [δ]; this is the form `escapes_ok` provides. *)
-  Lemma cbinding_handover_list {θ c c1 xs vs δ β ρ ρ'} :
+  Lemma cbinding_handover_list {θ c c1 xs vs δ β} :
     c1 <> c ->
     Forall (wf_cval θ) vs ->
     Forall (cescaped c) vs ->
     (forall x, List.In x xs -> AVtop \in aeval (θ c1) (abenv_set_list xs δ β) x) ->
-    set_lists xs vs ρ = Some ρ' ->
+    length xs = length vs ->
     Forall2 (fun x v => cbinding (θ c1) c1 x δ v) xs vs.
   Proof.
-    intros Hneq Hwf Hesc Hparams Hset.
+    intros Hneq Hwf Hesc Hparams Hlen.
     (* each parameter is looked up at the entry context [δ] *)
     assert (Htop : forall x, List.In x xs -> AVtop \in ai_env (θ c1) (x, δ))
       by (intros x Hx; pose proof (Hparams x Hx) as Hx_top; unfold aeval in Hx_top;
           rewrite (abenv_get_set_list_In x xs δ β Hx) in Hx_top; exact Hx_top).
     clear Hparams.
-    revert vs ρ' Hwf Hesc Htop Hset.
-    induction xs as [| x xs IH]; intros vs ρ' Hwf Hesc Htop Hset; simpl in Hset.
-    - destruct vs as [| v vs]; [constructor | discriminate Hset].
-    - destruct vs as [| v vs]; [discriminate Hset |].
-      destruct (set_lists xs vs ρ) as [ρ'' |] eqn:Heq; [| discriminate Hset].
+    revert vs Hwf Hesc Htop Hlen.
+    induction xs as [| x xs IH]; intros vs Hwf Hesc Htop Hlen.
+    - destruct vs as [| v vs]; [constructor | discriminate Hlen].
+    - destruct vs as [| v vs]; [discriminate Hlen |].
       inv Hwf; inv Hesc.
       constructor.
       + eapply cbinding_handover;
           [exact Hneq | assumption | assumption | apply Htop; left; reflexivity].
-      + eapply IH; [eassumption | eassumption | | exact Heq].
-        intros y Hy; apply Htop; right; exact Hy.
+      + simpl in *.
+        inv Hlen.
+        eapply IH; eauto.
   Qed.
 
   (* A result returned by the unit `c` into an escaping return set `Rs1` is
@@ -3252,11 +3252,12 @@ Section Compat.
             (* every parameter holds `AVtop` in the callee's scope, where it is
                bound in the entry context *)
             destruct (Hesc_ok (acalls_of c1 (push (c, l) δ))) as [_ [_ [Hparams _]]].
+
             eapply (cbinding_handover_list Hneqc);
               [ eapply wf_cenv_get_list; [eapply G_wf_cenv_r; eauto | exact Heqvs2]
               | eapply cescaped_env_get_list; [eapply G_cescaped_env; eauto | exact Hxs | exact Heqvs2]
               | exact Hparams
-              | exact Heqρ4 ].
+              | eapply set_lists_length_eq; eauto ].
       }
 
       apply (E_mono θ _ i) in HE; try lia.
