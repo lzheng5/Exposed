@@ -156,6 +156,19 @@ Lemma abenv_get_set_neq x y δ β :
   abenv_get (abenv_set x δ β) y = abenv_get β y.
 Proof. intros Hxy; unfold abenv_get, abenv_set; rewrite M.gso by congruence; reflexivity. Qed.
 
+(* Every variable of [xs] is bound at [alloc x δ] by [abenv_set_list xs δ]. *)
+Lemma abenv_get_set_list_in x xs δ β :
+  In x xs ->
+  abenv_get (abenv_set_list xs δ β) x = Some (alloc x δ).
+Proof.
+  induction xs as [| y xs IH]; intros Hin; [contradiction |].
+  change (abenv_set_list (y :: xs) δ β) with (abenv_set y δ (abenv_set_list xs δ β)).
+  destruct (M.elt_eq y x) as [-> | Hneq].
+  - apply abenv_get_set_eq.
+  - rewrite abenv_get_set_neq by exact Hneq.
+    apply IH; destruct Hin as [-> | Hin]; [contradiction | exact Hin].
+Qed.
+
 (* --------------------------------------------------------------- *)
 (* Abstract time of concrete time                                    *)
 (* --------------------------------------------------------------- *)
@@ -958,6 +971,32 @@ Proof.
       * apply Union_intror; apply Union_intror; exact H.
 Qed.
 
+(* Values bound to the parameters [xs] in [abenv_set_list xs0 δ β], with
+   [xs ⊆ xs0], are stored at [alloc x δ]. *)
+Lemma cbinding_set_list_cstored {A c δ β xs0} :
+  forall xs vs,
+    Forall2 (cbinding A c (abenv_set_list xs0 δ β)) xs vs ->
+    (forall x, In x xs -> In x xs0) ->
+    Forall2 (fun x v => cstored A c (alloc x δ) v) xs vs.
+Proof.
+  intros xs vs H.
+  induction H as [| x v xs vs Hx _ IH]; intros Hin; constructor.
+  - destruct Hx as [a [Ha Hst]].
+    rewrite (abenv_get_set_list_in x xs0 δ β (Hin x (in_eq x xs))) in Ha.
+    inv Ha; exact Hst.
+  - apply IH; intros y Hy; apply Hin; apply in_cons; exact Hy.
+Qed.
+
+(* A value of the unit itself is stored at `a` as soon as its own allocation
+   site is in the value set of `a`. *)
+Lemma cstored_self {A c a l w} :
+  (aval_of l w \in ai_str A a) ->
+  cstored A c a (CTag A c l w).
+Proof.
+  intros H; unfold cstored, cflows, CTag; simpl.
+  split; [intros _; left; exact H | intros Hneq; exfalso; apply Hneq; reflexivity].
+Qed.
+
 (* `cstored` is preserved when the value flows into an address whose value
    set includes that of the original one. *)
 Lemma cstored_subset {A c a a' v} :
@@ -1003,6 +1042,16 @@ Lemma cflows_cstored {A c a v} :
   cflows A c (ai_str A a) v ->
   cstored A c a v.
 Proof. intros H; exact H. Qed.
+
+Lemma cbinding_cflows {c A x β v} :
+  cbinding A c β x v ->
+  cflows A c (aeval A β x) v.
+Proof.
+  unfold cbinding. intros [a [Ha Hstr]].
+  eapply cstored_cflows in Hstr.
+  eapply cflows_subset; eauto.
+  eapply ai_str_subset_aeval; eauto.
+Qed.
 
 Lemma cflows_fields {A c as_ vs avs} :
   Forall2 (cstored A c) as_ vs ->
@@ -2839,7 +2888,6 @@ Section Compat.
         G θ c i Γ ρ1 β ρ2 -> (* note θ is constrained by the environment as well *)
         E θ A c bdr i ρ1 δ β ρ2 e Rs.
 
-  (*
   Lemma ret_compat A c Γ x :
     escapes_ok A ->
     (x \in Γ) ->
@@ -2883,7 +2931,114 @@ Section Compat.
       + simpl.
         eapply V_mono; [exact HV | lia].
   Qed.
-   *)
+
+  Lemma Vfun_V θ Γ f l A c xs e β :
+    occurs_free e \subset FromList xs :|: (f |: Γ) ->
+    θ c = A ->
+    analysis_context_escape_ok θ ->
+    well_annotated A c (FromList xs :|: (f |: Γ)) e ->
+    (forall δ',
+        (δ' \in ai_ctx A l) ->
+        acheck A δ' (abenv_set_list xs δ' (abenv_set f δ' β)) e (ai_ret A (kalloc l β δ'))) ->
+    forall {i ρ1 ρ2},
+      wf_val (Tag l (Vfun f ρ1 xs e)) ->
+      wf_cval θ (CTag A c l (CVfun f β ρ2 xs e)) ->
+      G θ c i Γ ρ1 β ρ2 ->
+      V θ i (Tag l (Vfun f ρ1 xs e)) (CTag A c l (CVfun f β ρ2 xs e)).
+  Proof.
+    unfold well_annotated.
+    intros HS Hθ Hesc [_ He] Hack i.
+    induction i; simpl; subst; intros; auto;
+      (* the closure environment invariants, at the free variables of the closure *)
+      assert (Haenv : approx_env (fun_fv f xs e) (θ c) β ρ2)
+        by (eapply approx_env_subset; [eapply G_approx_env; eauto | eapply fun_fv_subset; eauto]);
+      assert (Hesc_env : cescaped_env c (fun_fv f xs e) ρ2)
+        by (eapply cescaped_env_subset; [eapply G_cescaped_env; eauto | eapply fun_fv_subset; eauto]);
+      assert (Hloc_env : cbinding_env (θ c) c (fun_fv f xs e) β ρ2)
+        by (eapply cbinding_env_subset; [eapply G_cbinding_env; eauto | eapply fun_fv_subset; eauto]);
+      repeat (split; auto);
+      intros; (repeat split; auto).
+
+    eapply (He _ _ _ _ _ eq_refl Hesc) with (i := (i - (i - j))) (ρ1 :=  ρ3) (ρ2 := ρ4); eauto.
+    - (* a foreign call crosses the boundary: the closure has escaped, so its
+         returns escape too *)
+      match goal with
+      | |- context [negb (c =? ?c')] =>
+          destruct (Nat.eqb_spec c c') as [_ | Hneq]; simpl; [exact I |];
+          match goal with
+          | [Hfesc : c <> c' -> _ |- _] => specialize (Hfesc Hneq)
+          end
+      end.
+      destruct (Hesc c) as [_ [Hres _]].
+      rewrite atime_of_tick.
+      fcrush.
+    - eapply G_subset; eauto.
+      eapply G_set_lists; eauto.
+      eapply G_set; eauto.
+      + apply G_mono with (S i); eauto; lia.
+      + apply V_mono with i; try lia.
+        eapply IHi; eauto.
+        apply G_mono with (S i); eauto; lia.
+      + unfold approx_vals.
+        exists (AVfun l f β xs e); split; auto.
+      + eauto using cescaped_defining.
+      + eapply cstored_self; eassumption.
+      + (* the parameters are stored at `alloc x δ_hat`, hence approximated there *)
+        eapply V_cstored_approx_vals_list; eauto.
+        eapply cbinding_set_list_cstored; eauto.
+      + eapply cbinding_set_list_cstored; eauto.
+      + eapply Included_refl; eauto.
+  Qed.
+
+  Lemma fun_compat A c Γ e k f l xs :
+    occurs_free e \subset FromList xs :|: (f |: Γ) ->
+    well_annotated A c (FromList xs :|: (f |: Γ)) e ->
+    well_annotated A c (f |: Γ) k ->
+    well_annotated A c Γ (Efun f l xs e k).
+  Proof.
+    unfold well_annotated.
+    intros HS He Hk.
+    pose proof (proj1 He) as HescA.
+    destruct Hk as [_ Hk].
+    split; [exact HescA |].
+    unfold E, E' in *.
+    intros θ bdr δ β Rs Heqθ Hescθ Hack Hbdr; intros.
+
+    inv H1.
+    - fcrush.
+    - destruct r1.
+      fcrush.
+      assert (Hwfρ1 : wf_env Γ ρ1) by eauto using G_wf_env_l.
+      assert (Hwfρ2 : wf_cenv θ ρ2) by eauto using G_wf_cenv_r.
+      inv Hack; inv H2.
+      assert (Happrox : approx_vals (ai_str (θ c) (alloc f (atime_of c δ))) (CTag (θ c) c l (CVfun f β ρ2 xs e))).
+      {
+        unfold approx_vals.
+        exists (AVfun l f β xs e); split; auto.
+        constructor; [reflexivity |].
+        constructor.
+        (* the captured environment, at the free variables of the closure *)
+        eapply approx_env_subset; [eapply G_approx_env; eauto | eapply fun_fv_subset; eauto].
+      }
+
+      edestruct (Hk _ bdr _ _ Rs eq_refl Hescθ H12 Hbdr (i - 1) (M.set f (Tag l (Vfun f ρ1 xs e)) ρ1) (M.set f (CTag (θ c) c l (CVfun f β ρ2 xs e)) ρ2)) with (j1 := c0) (r1 := (Res w)) as [j2 [r2 [I2 [Hk2 Rr]]]]; eauto; try lia.
+      + eapply G_subset.
+        eapply G_set; eauto.
+        eapply G_mono with i; eauto; lia.
+        * eapply Vfun_V; eauto.
+          apply G_mono with i; eauto; lia.
+        * eauto using cescaped_defining.
+        * eapply cstored_self; eassumption.
+        * apply Included_refl.
+      + edestruct R_res_inv_l as [w2 [Heqw2 HV]]; eauto; subst.
+        exists (S j2), (CRes w2), I2; split; eauto.
+        econstructor; eauto.
+        eapply cbstep_fuel_approx_res; eauto.
+        eapply cbstep_fuel_approx_int; eauto.
+        eapply cbstep_fuel_cresult; eauto.
+        destruct bdr; [eapply cbstep_fuel_cboundary_res; eauto | exact I].
+        eapply R_mono; eauto; lia.
+  Qed.
 
 End Compat.
 
