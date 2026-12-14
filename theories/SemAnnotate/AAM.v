@@ -1019,7 +1019,7 @@ Qed.
 
 (* Specialised to variables read in scope `β`, since the address of a
    variable depends on the variable. *)
-Lemma cbinding_aeval_subset_list {A c β xs as' vs} :
+Lemma cstored_aeval_subset_list {A c β xs as' vs} :
   Forall2 (cbinding A c β) xs vs ->
   Forall2 (fun x a' => aeval A β x \subset ai_str A a') xs as' ->
   Forall2 (cstored A c) as' vs.
@@ -1031,6 +1031,31 @@ Proof.
   - constructor; [| eapply IH; eauto].
     eapply cflows_subset; [exact Hx |].
     eapply Included_trans; [apply ai_str_subset_aeval; exact Ha | eassumption].
+Qed.
+
+(* The arguments [vs] are bound at the variables [xs] of the caller, and the
+   value set of each [x] flows into the parameter [x'] stored at
+   [alloc x' δ].  Then the arguments are bound at the parameters [xs'] of the
+   callee, in any scope that binds [xs'] in [δ] (e.g. the callee's entry
+   scope [abenv_set_list xs' δ _]). *)
+Lemma cbinding_aeval_subset_list {A c β δ xs xs' vs} L β0 :
+  Forall2 (cbinding A c β) xs vs ->
+  Forall2 (fun x x' => aeval A β x \subset ai_str A (alloc x' δ)) xs xs' ->
+  (forall x', List.In x' xs' -> List.In x' L) ->
+  Forall2 (cbinding A c (abenv_set_list L δ β0)) xs' vs.
+Proof.
+  intros Hb.
+  revert xs'.
+  induction Hb as [| x v xs vs Hx Hb IH]; intros xs' Hsub Hin;
+    inversion Hsub as [| ? x' ? xs'' Hs Hsub']; subst.
+  - constructor.
+  - constructor.
+    + exists (alloc x' δ); split.
+      * apply abenv_get_set_list_in; apply Hin; left; reflexivity.
+      * destruct Hx as [a [Ha Hst]].
+        eapply cstored_subset; [exact Hst |].
+        eapply Included_trans; [apply ai_str_subset_aeval; exact Ha | exact Hs].
+    + apply IH; [exact Hsub' | intros y Hy; apply Hin; right; exact Hy].
 Qed.
 
 Lemma cstored_cflows {A c a v} :
@@ -3275,7 +3300,9 @@ Section Compat.
       assert (Hcbinding_xs : Forall2 (cbinding (θ c) c β) xs vs2).
       { eapply cbinding_env_get_list; [eapply G_cbinding_env; eauto | exact Hxs | exact Heqvs2]. }
 
-      (* TODO : break up this lemma into two *)
+      unfold cbinding, aval_of in Hbind2.
+      destruct Hbind2 as [af [Haf Hbind2]].
+      unfold cstored, cflows in Hbind2.
 
       (* the callee is recorded at its entry context, and that entry context is
          recorded for its body: from the static check of the call site for a
@@ -3283,21 +3310,18 @@ Section Compat.
       assert (Hentry : (AVfun l0 v0 β0 xs0 e0 \in ai_str A0 (alloc v0 (atime_of c1 (tick (c, l) δ)))) /\
                        (atime_of c1 (tick (c, l) δ) \in ai_ctx A0 l0)).
       { pose proof Hwf2 as Hwf'; inv Hwf'.
-        unfold cbinding, cflows in Hbind2.
-        destruct Hbind2 as [af [Hgetaf Hbind2]].
-        unfold cstored, cflows in Hbind2.
 
         destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc]; subst.
         + destruct Hbind2 as [Hbind2 _].
           destruct (Hbind2 eq_refl).
           * simpl in H1.
             edestruct (Hint (AVfun l0 v0 β0 xs0 e0)) as [Hctx [Henv _]]; eauto.
-            eapply ai_str_subset_aeval; [exact Hgetaf | eassumption].
+            eapply ai_str_subset_aeval; eauto.
             rewrite atime_of_internal; split; assumption.
           * destruct H1 as [Hesc Htop].
             simpl in Hesc.
             edestruct Hext as [_ [_ Hfun_esc]]; eauto.
-            eapply ai_str_subset_aeval; [exact Hgetaf | eassumption].
+            eapply ai_str_subset_aeval; eauto.
             edestruct (Hfun_esc (AVfun l0 v0 β0 xs0 e0)) as [Hctx [Henv _]]; eauto.
             rewrite atime_of_internal; split; assumption.
         + unfold cbinding, cflows in Hbind2.
@@ -3318,7 +3342,8 @@ Section Compat.
       }
       destruct Hentry as [Hsite Hctx].
 
-      assert (HE : E θ A0 c1 (negb (c1 =? c)) (i - (i - i)) ρ'' (tick (c, l) δ) (abenv_set_list xs0 (atime_of c1 (tick (c, l) δ)) (abenv_set v0 (atime_of c1 (tick (c, l) δ)) β0)) ρ4 e0 (ai_ret A0 (kalloc l0 (abenv_set_list xs0 (atime_of c1 (tick (c, l) δ)) (abenv_set v0 (atime_of c1 (tick (c, l) δ)) β0)) (atime_of c1 (tick (c, l) δ))))).
+
+      assert (HE : E θ A0 c1 (negb (c1 =? c)) (i - (i - i)) ρ'' (tick (c, l) δ) (abenv_set_list xs0 (atime_of c1 (tick (c, l) δ)) (abenv_set v0 (atime_of c1 (tick (c, l) δ)) β0)) ρ4 e0 (ai_ret A0 (kalloc l0 β0 (atime_of c1 (tick (c, l) δ))))).
       {
         eapply (HV _ i c _ vs vs2); eauto.
         - apply V_mono_Forall with (S i); auto; lia.
@@ -3328,33 +3353,35 @@ Section Compat.
             subst c1.
             eapply cescaped_env_get_list; [eapply G_cescaped_env; eauto | exact Hxs | exact Heqvs2].
           + (* foreign call: the caller approximates the callee by `AVtop`, so its arguments escape *)
-            unfold cbinding, cflows, aval_of in Hbind2.
             destruct Hbind2 as [_ Htop].
             specialize (Htop Hneqc).
 
-            destruct (Hext Htop) as [Hargs _].
+            assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+            destruct (Hext Htop') as [Hargs _].
             eapply G_cescaped_handover_list; eauto.
 
         - destruct (Nat.eq_dec c1 c) as [Heqc | Hneqc]; subst.
           + pose proof Hwf2 as Hwf'; inv Hwf'.
 
-            unfold cbinding, cflows, aval_of in Hbind2.
             destruct Hbind2 as [Hfown _].
 
             destruct (Hfown eq_refl) as [Hin | [Hesc Htop]].
-            * edestruct Hint as [_ [_ [Hsub _]]]; eauto.
-              rewrite acalls_of_internal.
-              eapply cbinding_aeval_subset_list; eauto.
-            * destruct (Hext Htop) as [_ [_ Hesc_fun]].
-              destruct (Hesc_fun _ _ _ _ _ Hesc Hlen_call) as [_ [_ [Hsub _]]].
-              rewrite acalls_of_internal.
-              eapply cbinding_aeval_subset_list; eauto.
+            * edestruct (Hint (AVfun l0 v0 β0 xs0 e0)) as [_ [_ [Hsub _]]]; eauto.
+              simpl in Hin.
+              eapply ai_str_subset_aeval; eauto.
+              rewrite atime_of_internal.
+              eapply (cbinding_aeval_subset_list xs0); eauto.
+            * assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+              destruct (Hext Htop') as [_ [_ Hesc_fun]].
+              destruct (Hesc_fun _ Hesc Hlen_call) as [_ [_ [Hsub _]]].
+              rewrite atime_of_internal.
+              eapply (cbinding_aeval_subset_list xs0); eauto.
 
-          + unfold cbinding, cflows, aval_of in Hbind2.
-            destruct Hbind2 as [_ Hforeign].
+          + destruct Hbind2 as [_ Hforeign].
             specialize (Hforeign Hneqc).
 
-            destruct (Hext Hforeign) as [Hargs [HRs Hesc_fun]].
+            assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+            destruct (Hext Htop') as [Hargs [HRs Hesc_fun]].
             (* the parameters belong to the callee's unit: its closure has
                escaped, so by `escapes_ok` every parameter holds `AVtop` *)
             pose proof (wf_cval_CTag_inv Hwf2) as [HA0 _].
@@ -3368,15 +3395,20 @@ Section Compat.
             destruct (Hescθ c1) as [_ [Hesc_ok _]].
             specialize (Hesc_ok _ _ _ _ _ Hfesc).
 
+            rewrite atime_of_external in *; eauto.
             (* every parameter holds `AVtop` in the callee's scope, where it is
                bound in the entry context *)
-            destruct (Hesc_ok (acalls_of c1 (push (c, l) δ))) as [_ [_ [Hparams _]]].
+            destruct (Hesc_ok (atime_of c1 δ)) as [_ [_ [Hparams _]]].
 
-            eapply (cbinding_handover_list Hneqc);
-              [ eapply wf_cenv_get_list; [eapply G_wf_cenv_r; eauto | exact Heqvs2]
-              | eapply cescaped_env_get_list; [eapply G_cescaped_env; eauto | exact Hxs | exact Heqvs2]
-              | exact Hparams
-              | eapply set_lists_length_eq; eauto ].
+            eapply (cbinding_handover_list Hneqc); eauto.
+            * eapply wf_cenv_get_list; eauto.
+              eapply G_wf_cenv_r; eauto.
+            * eapply cescaped_env_get_list; eauto.
+              eapply G_cescaped_env; eauto.
+            * intros x Hin.
+              specialize (Hparams _ Hin).
+              rewrite abenv_get_set_list_in; auto.
+            * eapply set_lists_length_eq; eauto.
       }
 
       apply (E_mono θ _ i) in HE; try lia.
@@ -3398,17 +3430,19 @@ Section Compat.
         specialize (Hown eq_refl).
 
         (* the arguments are bound at the parameters *)
-        assert (Hbind_params : Forall2 (fun (x : var) (v : clval) =>
-                                          cbinding (θ c) c x (tpush l (acalls_of c δ)) v) xs0 vs2).
+        assert (Hbind_params :
+                 Forall2 (cbinding (θ c) c
+                            (abenv_set_list xs0 (atick l (atime_of c δ))
+                               (abenv_set v0 (atick l (atime_of c δ)) β0))) xs0 vs2).
         { destruct Hown as [Hin | [Hesc Htop]].
           - edestruct (Hint _ _ _ _ _ Hin Hlen_call) as [_ [_ [Hparas _]]]; eauto.
-            eapply cbinding_aeval_subset_list; eauto.
+            eapply (cbinding_aeval_subset_list xs0); eauto.
           - destruct (Hext Htop) as [_ [_ Hesc_fun]].
             destruct (Hesc_fun _ _ _ _ _ Hesc Hlen_call) as [_ [_ [Hparas _]]].
-            eapply cbinding_aeval_subset_list; eauto. }
+            eapply (cbinding_aeval_subset_list xs0); eauto. }
 
         (* what the callee may return can be returned from this call site *)
-        assert (Hret : ai_ret (θ c) (l0, (tpush l (acalls_of c δ))) \subset Rs).
+        assert (Hret : ai_ret (θ c) (kalloc l0 β0 (atick l (atime_of c δ))) \subset Rs).
         { destruct Hown as [Hin | [Hesc Htop]].
           - destruct (Hint _ _ _ _ _ Hin Hlen_call) as [_ [_ [_ Hsub]]]; auto.
           - destruct (Hext Htop) as [_ [_ Hesc_fun]].
@@ -3417,13 +3451,13 @@ Section Compat.
         assert (Hok : cresult c (θ c) Rs (CRes v2)).
         {
           eapply cresult_subset; eauto.
-          rewrite <- acalls_of_internal in *.
+          rewrite <- atime_of_internal in *.
           eapply cbstep_fuel_cresult; eauto.
         }
 
-        rewrite acalls_of_internal in *.
+        rewrite atime_of_internal in *.
         econstructor; eauto.
-        * assert (approx_res (ai_ret (θ c) (l0, tpush l (acalls_of c δ))) (CRes v2)) by eauto using cbstep_fuel_approx_res.
+        * assert (approx_res (ai_ret (θ c) (kalloc l0 β0 (atick l (atime_of c δ)))) (CRes v2)) by eauto using cbstep_fuel_approx_res.
           eapply approx_res_subset; eauto.
 
         * assert (HI2 : approx_int c (ai_int (θ c)) I2) by eauto using cbstep_fuel_approx_int.
