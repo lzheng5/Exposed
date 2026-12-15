@@ -3342,7 +3342,7 @@ Section Compat.
       }
       destruct Hentry as [Hsite Hctx].
 
-
+      (* Induction Step *)
       assert (HE : E θ A0 c1 (negb (c1 =? c)) (i - (i - i)) ρ'' (tick (c, l) δ) (abenv_set_list xs0 (atime_of c1 (tick (c, l) δ)) (abenv_set v0 (atime_of c1 (tick (c, l) δ)) β0)) ρ4 e0 (ai_ret A0 (kalloc l0 β0 (atime_of c1 (tick (c, l) δ))))).
       {
         eapply (HV _ i c _ vs vs2); eauto.
@@ -3435,18 +3435,22 @@ Section Compat.
                             (abenv_set_list xs0 (atick l (atime_of c δ))
                                (abenv_set v0 (atick l (atime_of c δ)) β0))) xs0 vs2).
         { destruct Hown as [Hin | [Hesc Htop]].
-          - edestruct (Hint _ _ _ _ _ Hin Hlen_call) as [_ [_ [Hparas _]]]; eauto.
+          - edestruct (Hint (AVfun l0 v0 β0 xs0 e0)) as [_ [_ [Hparas _]]]; eauto.
+            eapply ai_str_subset_aeval; eauto.
             eapply (cbinding_aeval_subset_list xs0); eauto.
-          - destruct (Hext Htop) as [_ [_ Hesc_fun]].
-            destruct (Hesc_fun _ _ _ _ _ Hesc Hlen_call) as [_ [_ [Hparas _]]].
+          - assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+            destruct (Hext Htop') as [_ [_ Hesc_fun]].
+            destruct (Hesc_fun _ Hesc Hlen_call) as [_ [_ [Hparas _]]].
             eapply (cbinding_aeval_subset_list xs0); eauto. }
 
         (* what the callee may return can be returned from this call site *)
         assert (Hret : ai_ret (θ c) (kalloc l0 β0 (atick l (atime_of c δ))) \subset Rs).
         { destruct Hown as [Hin | [Hesc Htop]].
-          - destruct (Hint _ _ _ _ _ Hin Hlen_call) as [_ [_ [_ Hsub]]]; auto.
-          - destruct (Hext Htop) as [_ [_ Hesc_fun]].
-            destruct (Hesc_fun _ _ _ _ _ Hesc Hlen_call) as [_ [_ [_ Hsub]]]; auto. }
+          - edestruct (Hint (AVfun l0 v0 β0 xs0 e0)) as [_ [_ [_ Hsub]]]; eauto.
+            eapply ai_str_subset_aeval; eauto.
+          - assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+            destruct (Hext Htop') as [_ [_ Hesc_fun]].
+            destruct (Hesc_fun _ Hesc Hlen_call) as [_ [_ [_ Hsub]]]; auto. }
 
         assert (Hok : cresult c (θ c) Rs (CRes v2)).
         {
@@ -3462,10 +3466,14 @@ Section Compat.
 
         * assert (HI2 : approx_int c (ai_int (θ c)) I2) by eauto using cbstep_fuel_approx_int.
           apply approx_int_add_internal; [| exact HI2].
-          unfold aelim_fun_int in H7.
+          unfold aelim_fun_int in H8.
           destruct Hown as [Hin | [Hesc Htop]].
-          -- exact (proj1 H7 _ Hin).
-          -- exact (proj2 H7 Htop _ _ _ _ _ Hesc).
+          -- destruct H8 as [HI _].
+             eapply (HI (AVfun l0 v0 β0 xs0 e0)); eauto.
+             eapply ai_str_subset_aeval; eauto.
+          -- destruct H8 as [_ HEx].
+             assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+             eapply (HEx Htop'); eauto.
 
         * (* the result crosses the boundary if `Rs` escapes *)
           destruct bdr; [| exact I].
@@ -3493,17 +3501,18 @@ Section Compat.
            `c1`, and the caller receives the result as unknown *)
         assert (Hok : cresult c (θ c) Rs (CRes v2)).
         { destruct (Hescθ c1) as [_ [Hesc_ok _]].
-          destruct (Hesc_ok _ _ _ _ _ Hafv (acalls_of c1 (push (c, l) δ))) as [_ [_ [_ Hret_esc]]].
-          destruct (Hext Hforeign) as [_ [HRs _]].
+          destruct (Hesc_ok _ _ _ _ _ Hafv (atime_of c1 δ)) as [_ [_ [_ Hret_esc]]].
+          assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+          destruct (Hext Htop') as [_ [HRs _]].
 
           eapply (cresult_handover
-                    (Rs1 := ai_ret (θ c1) (l0, acalls_of c1 (push (c, l) δ)))
-                    (not_eq_sym n));
-            [ eapply V_wf_cres_r; eauto
-            | exact (cbstep_fuel_approx_res _ _ _ _ _ _ _ _ _ _ _ He0)
-            | exact (cbstep_fuel_cresult _ _ _ _ _ _ _ _ _ _ _ He0)
-            | exact Hret_esc
-            | exact HRs ].
+                    (Rs1 := ai_ret (θ c1) (kalloc l0 β0 (atime_of c1 (tick (c, l) δ))))
+                    (not_eq_sym n)); eauto.
+          eapply V_wf_cres_r; eauto.
+
+          eapply cbstep_fuel_approx_res; eauto.
+          eapply cbstep_fuel_cresult; eauto.
+          rewrite atime_of_external; auto.
         }
 
         econstructor; eauto.
@@ -3511,21 +3520,22 @@ Section Compat.
           -- first [ sfirstorder
                    | destruct (Hescθ c1) as [Helim _]; exact (Helim _ Hafv) ].
 
-          -- destruct (Hext Hforeign) as [Hargs _].
+          -- assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+             destruct (Hext Htop') as [Hargs _].
              eapply G_cescaped_handover_list; eauto.
 
           -- eapply approx_env_subset; [| apply occurs_free_fun_fv].
 
             (* the callee's environment, at the free variables of its body *)
-             assert (Happrox : approx_env (v0 |: fun_fv v0 xs0 e0) (ai_env (θ c1))
-                                          (abenv_set v0 (tpush l_top_elim (acalls_of c1 δ)) β0)
+             assert (Happrox : approx_env (v0 |: fun_fv v0 xs0 e0) (θ c1)
+                                          (abenv_set v0 (atick l_top_elim (atime_of c1 δ)) β0)
                                           (M.set v0 (CTag (θ c1) c1 l0 (CVfun v0 β0 t xs0 e0)) t)).
              {
                apply approx_env_set; eauto.
                (* the closure is approximated by its own site, recorded at [v0] *)
                exists (AVfun l0 v0 β0 xs0 e0); split.
                - destruct (Hescθ c1) as [_ [Hesc_ok _]].
-                 destruct (Hesc_ok _ _ _ _ _ Hafv (tpush l_top_elim (acalls_of c1 δ)))
+                 destruct (Hesc_ok _ _ _ _ _ Hafv (atime_of c1 δ))
                    as [_ [Hsite_top _]]; auto.
                - exact (V_approx_val_self θ HV').
              }
@@ -3534,18 +3544,22 @@ Section Compat.
 
              intros.
              destruct (Hescθ c1) as [_ [Hesc_ok _]].
-             edestruct Hesc_ok with (δ := tpush l_top_elim (acalls_of c1 δ)) as [_ [_ [Harg _]]]; eauto.
-             unfold aeval in Harg.
-             specialize (Harg x H1).
-             erewrite abenv_get_set_list_In in Harg; eauto.
-
-          -- rewrite acalls_of_external in *; auto.
+             edestruct Hesc_ok with (δ := (atime_of c1 δ)) as [_ [_ [Harg _]]]; eauto.
+          -- rewrite atime_of_external in *; auto.
 
         * (* the result of a foreign call is unknown to the caller: `AVtop ∈ Rs` *)
-          destruct (Hext Hforeign) as [_ [HRs _]].
+          assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+          destruct (Hext Htop') as [_ [HRs _]].
           econstructor; [exact HRs | constructor].
 
-        * assert (Hltop : (l_top_intro, l) \in (ai_int (θ c))) by exact (proj1 H7 AVtop Hforeign).
+        * assert (Hltop : (l_top_intro, l) \in (ai_int (θ c))).
+          {
+            unfold aelim_fun_int in H8.
+            destruct H8 as [HI _].
+            assert (Htop' : Ensembles.In aval (aeval (θ c) β f) AVtop) by (eapply ai_str_subset_aeval; eauto).
+            eapply (HI _ Htop'); eauto.
+          }
+
           apply approx_int_add.
           -- apply approx_int_singleton.
              ++ intros Heq _; exfalso; exact (n Heq).
@@ -3563,6 +3577,29 @@ Section Compat.
             | assumption ].
   Qed.
 
+  Lemma fundamental_property {A c Γ e}:
+    escapes_ok A ->
+    well_scoped Γ e ->
+    well_annotated A c Γ e.
+  Proof.
+    intros HescA H.
+    induction H; intros.
+    - eapply ret_compat; eauto.
+    - eapply fun_compat; eauto.
+      eapply well_scoped_inv; eauto.
+    - eapply app_compat; eauto.
+    (* AI work *)
+    - (* eapply letapp_compat; eauto. *)
+      admit.
+    - (* eapply constr_compat; eauto. *)
+      admit.
+    - (* eapply proj_compat; eauto. *)
+      admit.
+    - (* eapply case_nil_compat; eauto. *)
+      admit.
+    - (* eapply case_cons_compat; eauto.*)
+      admit.
+  Admitted.
 
 End Compat.
 
