@@ -15,28 +15,6 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
 (* The knobs of the abstract machine                                 *)
 (* --------------------------------------------------------------- *)
 
-(* The abstract call site of a colored call site, as seen from the unit
-   wearing color `c`: one of our call sites is itself, a foreign call site is
-   `l_top_elim`. *)
-Definition aclabel_of (c : color) (cl : clabel) : label :=
-  let (c', l) := cl in if Nat.eq_dec c' c then l else l_top_elim.
-
-(* `approx_clabel c l cl`: the abstract call site `l` approximates the colored
-   call site `cl`, as seen from the unit wearing color `c`:
-   - one of our call sites is approximated by itself;
-   - a foreign call site is approximated by `l_top_elim`. *)
-Definition approx_clabel (c : color) (l : label) (cl : clabel) : Prop :=
-  match cl with
-  | (c', l') => (c' = c -> l = l') /\ (c' <> c -> l = l_top_elim)
-  end.
-
-Lemma aclabel_of_approx c cl :
-  approx_clabel c (aclabel_of c cl) cl.
-Proof.
-  destruct cl as [c' l]; unfold aclabel_of, approx_clabel; cbn.
-  destruct (Nat.eq_dec c' c); split; intros; congruence.
-Qed.
-
 (* Following "Abstracting Abstract Machines", an analysis is fixed by:
      - [atime] : abstract time (the context a piece of code runs in);
      - [addr]  : abstract value addresses, and [alloc] choosing one for a

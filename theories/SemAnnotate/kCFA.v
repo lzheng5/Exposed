@@ -412,12 +412,6 @@ Hint Constructors cres : core.
    Note the concrete call strings are always untruncated, which uses `push`. *)
 Definition calls := list clabel.
 
-(* The abstract call site of a colored call site, as seen from the unit
-   wearing color `c`: one of our call sites is itself, a foreign call site is
-   `l_top_elim`. *)
-Definition aclabel_of (c : color) (cl : clabel) : label :=
-  let (c', l) := cl in if Nat.eq_dec c' c then l else l_top_elim.
-
 (* The abstract call string of a concrete one, as seen from the unit wearing
    color `c`: its [k] most recent call sites, abstracted. *)
 Definition acalls_of (c : color) (cs : calls) : acalls :=
@@ -707,15 +701,6 @@ Lemma approx_res_subset Rs Rs' r :
   approx_res Rs' r.
 Proof. intros. inv H; fcrush. Qed.
 
-(* `approx_clabel c l cl`: the abstract call site `l` approximates the
-   colored call site `cl`, as seen from the unit wearing color `c`:
-   - one of our call sites is approximated by itself;
-   - a foreign call site is approximated by `l_top_elim`, as for interactions. *)
-Definition approx_clabel (c : color) (l : label) (cl : clabel) : Prop :=
-  match cl with
-  | (c', l') => (c' = c -> l = l') /\ (c' <> c -> l = l_top_elim)
-  end.
-
 (* `approx_calls c δ cs`: the abstract call string `δ` approximates the
    concrete call string `cs`, as seen from the unit wearing color `c`: `δ`
    approximates, site by site, the [k] most recent call sites of `cs`. *)
@@ -763,13 +748,6 @@ Proof.
   intros Hneq.
   apply approx_calls_push.
   split; intros Hc; [contradiction | reflexivity].
-Qed.
-
-Lemma aclabel_of_approx c cl :
-  approx_clabel c (aclabel_of c cl) cl.
-Proof.
-  destruct cl as [c' l]; unfold aclabel_of, approx_clabel; cbn.
-  destruct (Nat.eq_dec c' c); split; intros; congruence.
 Qed.
 
 (* `acalls_of` computes the abstract call string that `approx_calls` relates. *)
