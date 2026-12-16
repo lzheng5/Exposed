@@ -11,11 +11,21 @@ From LambdaANF Require Import ANF.
 
 (* Reflexive Logical Relation without Webs *)
 
+Section Refl.
+
+Context {prim pval pfail : Type} `{PS : PrimSem prim pval pfail}.
+
+Local Notation exp := (@ANF.exp prim).
+Local Notation val := (@ANF.val prim pval).
+Local Notation env := (@ANF.env prim pval).
+Local Notation res := (@ANF.res prim pval pfail).
+
 (* Logical Relations *)
 Definition R' (P : nat -> val -> val -> Prop) (i : nat) (r1 : res) (r2 : res) :=
   match r1, r2 with
   | OOT, OOT => True
   | Res v1, Res v2 => P i v1 v2
+  | Fail f1, Fail f2 => f1 = f2
   | _, _ => False
   end.
 
@@ -48,6 +58,8 @@ Fixpoint V (i : nat) (v1 : val) (v2 : val) {struct i} : Prop :=
             set_lists xs2 vs2 (M.set f2 (Vfun f2 ρ2 xs2 e2) ρ2) = Some ρ4 ->
             E' V (i0 - (i0 - j)) ρ3 e1 ρ4 e2
       end
+
+  | Vbase n1, Vbase n2 => n1 = n2
 
   | _, _ => False
   end.
@@ -256,6 +268,65 @@ Proof.
   apply V_mono with i; eauto.
 Qed.
 
+(* Primitives respect the value relation *)
+Lemma V_shape {i v1 v2} :
+  V i v1 v2 ->
+  shape v1 = shape v2.
+Proof.
+  destruct v1 as [f1 ρ1 xs1 e1 | c1 vs1 | n1];
+    destruct v2 as [f2 ρ2 xs2 e2 | c2 vs2 | n2];
+    destruct i as [| i'];
+    simpl; intros HV; try contradiction.
+  - destruct HV as [Hlen _].
+    rewrite Hlen; reflexivity.
+  - destruct HV as [Hlen _].
+    rewrite Hlen; reflexivity.
+  - destruct HV as [Hc Hlen]; subst.
+    rewrite Hlen; reflexivity.
+  - destruct HV as [Hc HF]; subst.
+    f_equal.
+    eapply Forall2_length; eauto.
+  - subst; reflexivity.
+  - subst; reflexivity.
+Qed.
+
+Lemma V_shape_Forall {i vs1 vs2} :
+  Forall2 (V i) vs1 vs2 ->
+  map shape vs1 = map shape vs2.
+Proof.
+  intros HF.
+  induction HF as [| v1 v2 vs1' vs2' HV HF' IHHF]; simpl.
+  - reflexivity.
+  - rewrite (V_shape HV), IHHF; reflexivity.
+Qed.
+
+Lemma pstep_V {i p vs1 vs2 o1} :
+  Forall2 (V i) vs1 vs2 ->
+  pstep p vs1 = Some o1 ->
+  exists o2,
+    pstep p vs2 = Some o2 /\
+    match o1, o2 with
+    | inl v1, inl v2 => V i v1 v2
+    | inr f1, inr f2 => f1 = f2
+    | _, _ => False
+    end.
+Proof.
+  intros HF Hp.
+  pose proof (V_shape_Forall HF) as Hs.
+  unfold pstep in *.
+  rewrite <- Hs.
+  destruct (psem p (map shape vs1)) as [n | j | f]; simpl in Hp.
+  - inv Hp.
+    exists (inl (Vbase n)); split; auto.
+    destruct i; simpl; reflexivity.
+  - destruct (nth_error vs1 j) as [v1 |] eqn:Hn; simpl in Hp; inv Hp.
+    destruct (Forall2_nth_error Hn HF) as [v2 [Hn2 HV]].
+    rewrite Hn2; simpl.
+    exists (inl v2); split; auto.
+  - inv Hp.
+    exists (inr f); split; auto.
+Qed.
+
 Definition related e1 e2 :=
   forall i ρ1 ρ2,
     G i (occurs_free e1) ρ1 ρ2 ->
@@ -445,6 +516,61 @@ Proof.
       split; auto.
       inv Hap; eauto.
       inv H2; eauto.
+    + (* the callee fails *)
+      destruct (Ha (S c) (Fail fl)) as [j1 [ra [Hap Rra]]]; try lia; eauto.
+      exists j1, ra.
+      destruct ra as [| va | fl']; simpl in Rra; try contradiction.
+      subst fl'.
+      split; [| simpl; reflexivity].
+      inv Hap.
+      match goal with
+      | [ Hb : bstep _ (Eapp _ _) _ _ |- _ ] => inv Hb
+      end.
+      eauto.
+Qed.
+
+Lemma prim_compat {k k'} x p ys :
+  related k k' ->
+  related (Eprim x p ys k) (Eprim x p ys k').
+Proof.
+  unfold related, E, E'.
+  intros Hk i ρ1 ρ2 HG j1 r1 Hj1 Hstep.
+  inv Hstep.
+  - exists 0, OOT; split; simpl; auto.
+  - match goal with
+    | [ Hb : bstep _ (Eprim _ _ _ _) _ _ |- _ ] => inv Hb
+    end.
+    + (* success *)
+      match goal with
+      | [ Hg : get_list ys ρ1 = Some ?vs |- _ ] =>
+          destruct (G_get_list HG ys vs (free_prim_ys_subset x p ys k) Hg)
+            as [vs' [Heqvs' Hvs]]
+      end.
+      match goal with
+      | [ Hp : pstep p _ = Some _ |- _ ] =>
+          destruct (pstep_V Hvs Hp) as [o2 [Hp2 Ho]]
+      end.
+      destruct o2 as [v' | fl']; simpl in Ho; try contradiction.
+      edestruct (Hk i (M.set x v ρ1) (M.set x v' ρ2)) with (j1 := c)
+        as [j2 [r2 [Hk' HR]]]; eauto; try lia.
+      * eapply (G_subset (x |: (occurs_free (Eprim x p ys k)))); eauto.
+        eapply G_set; eauto.
+        apply free_prim_k_subset; auto.
+      * exists (S j2), r2; split; eauto.
+        eapply R_mono; eauto; lia.
+    + (* failure *)
+      match goal with
+      | [ Hg : get_list ys ρ1 = Some ?vs |- _ ] =>
+          destruct (G_get_list HG ys vs (free_prim_ys_subset x p ys k) Hg)
+            as [vs' [Heqvs' Hvs]]
+      end.
+      match goal with
+      | [ Hp : pstep p _ = Some _ |- _ ] =>
+          destruct (pstep_V Hvs Hp) as [o2 [Hp2 Ho]]
+      end.
+      destruct o2 as [v' | fl']; simpl in Ho; try contradiction.
+      subst fl'.
+      exists 1, (Fail fl); split; [eauto | simpl; reflexivity].
 Qed.
 
 Lemma case_nil_compat x:
@@ -499,6 +625,7 @@ Proof.
   - apply case_nil_compat; auto.
   - apply case_cons_compat; auto.
   - apply proj_compat; auto.
+  - apply prim_compat; auto.
 Qed.
 
 (* Reflexivity of E *)
@@ -552,6 +679,7 @@ Proof.
   intros i.
   induction i using lt_wf_rec; intros.
   destruct i; destruct v; intros; simpl in *;
+    try reflexivity; (* Vbase *)
     split; auto; intros.
   - rewrite normalize_step in *; try lia.
     specialize (fundamental_property e); intros FP.
@@ -617,7 +745,7 @@ Proof.
   edestruct (H0 j2) as [j3 [r3 [Hr3 HR']]]; eauto; try lia.
   eexists; eexists; split; eauto.
   unfold R' in *.
-  destruct r1; destruct r2; destruct r3; try contradiction; auto.
+  destruct r1; destruct r2; destruct r3; try contradiction; try congruence; auto.
   eapply IH; eauto; try lia.
   intros.
   edestruct (H0 (i0 + j2) j2) as [j3' [r3' [Hr3' HR'']]]; eauto; try lia.
@@ -675,6 +803,8 @@ Proof.
     + destruct H0; destruct H1; subst.
       split; auto.
       rewrite H2; auto.
+    + (* Vbase *)
+      congruence.
   - pose proof (H1 (S i)).
     simpl in *.
     destruct v1; destruct v2; destruct v3; try contradiction.
@@ -710,6 +840,9 @@ Proof.
         intros.
         specialize (H1 (S i0)); simpl in H1.
         destruct H1 as [_ HV']; auto.
+    + (* Vbase *)
+      simpl in H0, H2 |- *.
+      congruence.
 Qed.
 
 Corollary trans_R {i r1 r2 r3} :
@@ -720,7 +853,8 @@ Proof.
   unfold R, R'.
   intros.
   destruct r1; destruct r2; destruct r3; try contradiction; auto.
-  eapply trans_V; eauto.
+  - eapply trans_V; eauto.
+  - specialize (H0 0); simpl in *; congruence.
 Qed.
 
 Corollary trans_E {i ρ1 e1 ρ2 e2 ρ3 e3}:
@@ -855,3 +989,9 @@ Proof.
     eexists; eexists; repeat (split; eauto).
     eapply refl_V; eauto.
 Qed.
+
+End Refl.
+
+(* Notations declared inside the section do not survive it. *)
+Notation R := (R' V).
+Notation E := (E' V).

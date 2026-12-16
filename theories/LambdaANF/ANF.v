@@ -10,6 +10,45 @@ Export Base.
 
 (* Untyped λANF without Web Annotations *)
 
+(* Primitive Operations
+
+   The language is parameterized by
+   - [prim]  : operators,
+   - [pval]  : base values,
+   - [pfail] : failure payloads (e.g. blame),
+   - a [PrimSem] instance giving the meaning of each operator.
+
+   A primitive only sees the *shape* of its operands: a base value in full, a
+   constructor value's tag and arity, a closure's arity. It answers with a
+   fresh base value, one of its operands unchanged (identity-like primitives,
+   e.g. a monitor on success), or a failure. Because related values have the
+   same shape, every instance is automatically compatible with the logical
+   relation (see [pstep_V] in Refl.v). *)
+Inductive pshape (pval : Type) : Type :=
+| SBase : pval -> pshape pval
+| SConstr : ctor_tag -> nat -> pshape pval
+| SFun : nat -> pshape pval.
+
+Arguments SBase {pval} _.
+Arguments SConstr {pval} _ _.
+Arguments SFun {pval} _.
+
+Inductive pout (pval pfail : Type) : Type :=
+| PBase : pval -> pout pval pfail     (* a fresh base value *)
+| PArg : nat -> pout pval pfail       (* the j-th operand, unchanged *)
+| PFail : pfail -> pout pval pfail.   (* failure *)
+
+Arguments PBase {pval pfail} _.
+Arguments PArg {pval pfail} _.
+Arguments PFail {pval pfail} _.
+
+Class PrimSem (prim pval pfail : Type) :=
+  { psem : prim -> list (pshape pval) -> pout pval pfail }.
+
+Section Lang.
+
+Context {prim pval pfail : Type} `{PS : PrimSem prim pval pfail}.
+
 (* Syntax *)
 Inductive exp : Type :=
 | Eret : var -> exp
@@ -18,9 +57,10 @@ Inductive exp : Type :=
 | Efun : var -> list var -> exp -> exp -> exp
 | Econstr : var -> ctor_tag -> list var -> exp -> exp
 | Ecase : var -> list (ctor_tag * exp) -> exp
-| Eproj : var -> nat -> var -> exp -> exp.
+| Eproj : var -> nat -> var -> exp -> exp
+| Eprim : var -> prim -> list var -> exp -> exp.
 
-Hint Constructors exp : core.
+#[local] Hint Constructors exp : core.
 
 Lemma exp_ind' :
   forall P : exp -> Type,
@@ -36,9 +76,11 @@ Lemma exp_ind' :
         P e -> P (Ecase x cl) -> P (Ecase x ((c, e) :: cl))) ->
     (forall (x : var) (n : nat) (v0 : var) (e : exp),
         P e -> P (Eproj x n v0 e)) ->
+    (forall (x : var) (p : prim) (ys : list var) (e : exp),
+        P e -> P (Eprim x p ys e)) ->
     forall e : exp, P e.
 Proof.
-  intros P H1 H2 H3 H4 H5 H6 H7 H8.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9.
   fix exp_ind' 1.
   destruct e; try (now clear exp_ind'; eauto).
   - eapply H4; eapply exp_ind'; eauto.
@@ -51,14 +93,16 @@ Proof.
       eapply exp_ind'; eauto.
       apply IHl.
   - eapply H8. eapply exp_ind'; eauto.
+  - eapply H9. eapply exp_ind'; eauto.
 Qed.
 
 (* Value *)
 Inductive val : Type :=
 | Vfun : var -> M.t val -> list var -> exp -> val
-| Vconstr : ctor_tag -> list val -> val.
+| Vconstr : ctor_tag -> list val -> val
+| Vbase : pval -> val.
 
-Hint Constructors val : core.
+#[local] Hint Constructors val : core.
 
 Lemma val_ind' :
   forall P : val -> Prop,
@@ -66,9 +110,10 @@ Lemma val_ind' :
     (forall (t : ctor_tag) (v : val) (l : list val),
         P v -> P (Vconstr t l) -> P (Vconstr t (v :: l))) ->
     (forall (f : var) (t : M.t val) (xs : list var) (e : exp), P (Vfun f t xs e)) ->
+    (forall (n : pval), P (Vbase n)) ->
     forall v : val, P v.
 Proof.
-  intros P H1 H2 H3.
+  intros P H1 H2 H3 H4.
   fix val_ind' 1.
   destruct v; try (now clear val_ind'; eauto).
   - induction l as [ | x xs IHxs].
@@ -78,12 +123,30 @@ Qed.
 (* Environment *)
 Definition env := M.t val.
 
+(* Primitive Step *)
+Definition shape (v : val) : pshape pval :=
+  match v with
+  | Vbase n => SBase n
+  | Vconstr c vs => SConstr c (length vs)
+  | Vfun _ _ xs _ => SFun (length xs)
+  end.
+
+(* [inl v]: the result value; [inr f]: failure.
+   [None] only when [psem] picks an operand index that is out of range. *)
+Definition pstep (p : prim) (vs : list val) : option (val + pfail) :=
+  match psem p (map shape vs) with
+  | PBase n => Some (inl (Vbase n))
+  | PArg j => option_map inl (nth_error vs j)
+  | PFail f => Some (inr f)
+  end.
+
 (* Result *)
 Inductive res : Type :=
 | OOT
-| Res : val -> res.
+| Res : val -> res
+| Fail : pfail -> res.
 
-Hint Constructors res : core.
+#[local] Hint Constructors res : core.
 
 (* Big-step Semantics *)
 Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
@@ -122,6 +185,14 @@ Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep_fuel ρ'' e c OOT ->
     bstep ρ (Eletapp x f xs k) c OOT
 
+| BStep_letapp_Fail :
+  forall {x f f' xs k ρ' xs' e vs ρ'' c fl},
+    M.get f ρ = Some (Vfun f' ρ' xs' e) ->
+    get_list xs ρ = Some vs ->
+    set_lists xs' vs (M.set f' (Vfun f' ρ' xs' e) ρ') = Some ρ'' ->
+    bstep_fuel ρ'' e c (Fail fl) ->
+    bstep ρ (Eletapp x f xs k) c (Fail fl)
+
 | BStep_constr :
   forall {x t xs e r vs c},
     get_list xs ρ = Some vs ->
@@ -142,6 +213,19 @@ Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep_fuel ρ e c r ->
     bstep ρ (Ecase x cl) c r
 
+| BStep_prim :
+  forall {x p ys k vs v c r},
+    get_list ys ρ = Some vs ->
+    pstep p vs = Some (inl v) ->
+    bstep_fuel (M.set x v ρ) k c r ->
+    bstep ρ (Eprim x p ys k) c r
+
+| BStep_prim_fail :
+  forall {x p ys k vs fl},
+    get_list ys ρ = Some vs ->
+    pstep p vs = Some (inr fl) ->
+    bstep ρ (Eprim x p ys k) 0 (Fail fl)
+
 with bstep_fuel (ρ : env) : exp -> fuel -> res -> Prop :=
 | BStepF_OOT :
   forall {e},
@@ -152,8 +236,8 @@ with bstep_fuel (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep ρ e c r ->
     bstep_fuel ρ e (S c) r.
 
-Hint Constructors bstep : core.
-Hint Constructors bstep_fuel : core.
+#[local] Hint Constructors bstep : core.
+#[local] Hint Constructors bstep_fuel : core.
 
 Scheme bstep_ind' := Minimality for bstep Sort Prop
 with bstep_fuel_ind' := Minimality for bstep_fuel Sort Prop.
@@ -199,6 +283,8 @@ Proof.
     subst.
     edestruct IHbstep0; eauto.
   - inv H4.
+  - (* letapp_Fail *)
+    discriminate.
   - inv H1.
     rewrite H in H8; inv H8.
     edestruct IHbstep; eauto.
@@ -210,6 +296,15 @@ Proof.
     rewrite H in H5; inv H5.
     destruct (find_tag_deterministic H0 H6); subst.
     edestruct IHbstep; eauto.
+  - (* prim *)
+    inv H2.
+    repeat match goal with
+           | [ Ha : ?a = Some _, Hb : ?a = Some _ |- _ ] =>
+               rewrite Ha in Hb; inv Hb
+           end.
+    edestruct IHbstep; eauto.
+  - (* prim_fail *)
+    discriminate.
   - inv H0.
   - inv H0.
     edestruct IHbstep; eauto.
@@ -303,9 +398,20 @@ Inductive occurs_free : exp -> vars :=
 | Free_case3 :
   forall y x c e cl,
     occurs_free (Ecase x cl) y ->
-    occurs_free (Ecase x ((c, e) :: cl)) y.
+    occurs_free (Ecase x ((c, e) :: cl)) y
 
-Hint Constructors occurs_free : core.
+| Free_prim1 :
+  forall y x p ys k,
+    List.In y ys ->
+    occurs_free (Eprim x p ys k) y
+
+| Free_prim2 :
+  forall y x p ys k,
+    y <> x ->
+    occurs_free k y ->
+    occurs_free (Eprim x p ys k) y.
+
+#[local] Hint Constructors occurs_free : core.
 
 (* Lemmas related to [occurs_free] *)
 Lemma free_constr_k_subset k x xs t :
@@ -368,6 +474,45 @@ Proof.
   eapply free_proj_k_subset.
   apply Included_Union_compat; eauto.
   apply Included_refl.
+Qed.
+
+Lemma free_prim_k_subset k x p ys :
+  (occurs_free k) \subset (x |: occurs_free (Eprim x p ys k)).
+Proof.
+  unfold Ensembles.Included, Ensembles.In.
+  intros.
+  destruct (M.elt_eq x0 x); subst.
+  - apply Union_introl; auto.
+  - apply Union_intror.
+    unfold Ensembles.In.
+    eapply Free_prim2; eauto.
+Qed.
+
+Lemma free_prim_k_inv {x p ys k Γ} :
+  occurs_free (Eprim x p ys k) \subset Γ ->
+  occurs_free k \subset (x |: Γ).
+Proof.
+  intros.
+  eapply Included_trans.
+  eapply free_prim_k_subset.
+  apply Included_Union_compat; eauto.
+  apply Included_refl.
+Qed.
+
+Lemma free_prim_ys_subset x p ys k :
+  FromList ys \subset occurs_free (Eprim x p ys k).
+Proof.
+  unfold Ensembles.Included, Ensembles.In, FromList.
+  intros; auto.
+Qed.
+
+Lemma free_prim_ys_inv Γ x p ys k :
+  occurs_free (Eprim x p ys k) \subset Γ ->
+  FromList ys \subset Γ.
+Proof.
+  intros.
+  eapply Included_trans; eauto.
+  eapply free_prim_ys_subset; eauto.
 Qed.
 
 Lemma free_fun_e_subset k f e : forall xs,
@@ -628,11 +773,31 @@ Inductive bound_var : exp -> vars :=
 | Bound_Efun3 :
     forall y f xs e k,
       bound_var e y ->
-      bound_var (Efun f xs e k) y.
+      bound_var (Efun f xs e k) y
 
-Hint Constructors bound_var : core.
+| Bound_Eprim1 :
+    forall x p ys k,
+      bound_var (Eprim x p ys k) x
+
+| Bound_Eprim2 :
+    forall y x p ys k,
+      bound_var k y ->
+      bound_var (Eprim x p ys k) y.
+
+#[local] Hint Constructors bound_var : core.
 
 (* Linking *)
 Definition link f x e1 e2 : exp :=
   Efun f [] e1
     (Eletapp x f [] e2).
+
+End Lang.
+
+(* Hints declared inside the section are local to it. *)
+Hint Constructors exp : core.
+Hint Constructors val : core.
+Hint Constructors res : core.
+Hint Constructors bstep : core.
+Hint Constructors bstep_fuel : core.
+Hint Constructors occurs_free : core.
+Hint Constructors bound_var : core.
