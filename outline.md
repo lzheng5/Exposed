@@ -1,7 +1,7 @@
 # Paper Outline: Deriving Compositional Soundness of Abstract Interpretation
 
 Working outline. Technical plan for the extensions in Sections 1.3 and 2:
-[gradual-typing.md](gradual-typing.md).
+[plan.md](plan.md).
 
 ## Thesis
 

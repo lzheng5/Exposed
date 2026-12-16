@@ -37,6 +37,16 @@ Out of scope for now (see [Later](#later)):
 - **One language, one framework.** Web assignment, even/odd and first-order
   contracts are all instances. The language is extended once, with a generic
   `Eprim` form; per-client content lives in the parameters.
+- **`prim` is abstract, so `exp` depends on it.** Each instance has its own
+  operator type. This is handled with Section `Context` parameters in the
+  language files (`exp` takes `prim`, `bstep` takes `pstep`), not with a
+  functor over the language. Only `AAM` is a functor, and it receives the
+  primitive parameters together in one module type (see Step 1).
+- **`Eprim` carries two labels (two webs)**, one for eliminating the operands
+  and one for introducing the result.
+- **Each language has its own `pstep`**, over its own tagged values
+  (`LabeledANF`, `LambdaWeb`, `AAM`'s `cbstep`), with compatibility
+  obligations between the versions that proofs relate.
 - **Blame is an event, not a value.** Concretely it ends the run, as a result
   next to `CRes` and `COOT`. Abstractly it is only an entry in the observation
   set. There is no `AVBlame`: an abstract blame value would flow into stores,
@@ -46,11 +56,14 @@ Out of scope for now (see [Later](#later)):
   primitive that may fail with blame. Guards, contract values and two-party
   blame are only needed for higher-order contracts.
 
-| Instance              | Primitive values | Observation                         |
-|-----------------------|------------------|-------------------------------------|
-| Web assignment        | none             | eliminations `(l_intro, l_elim)`    |
-| Even/odd              | parity lattice   | none                                |
-| First-order contracts | shared lattice   | failures: blame `(m, q)`            |
+| Instance              | `prim`                         | Abstract values | Observation                      |
+|-----------------------|--------------------------------|-----------------|----------------------------------|
+| Web assignment        | `Empty_set`                    | none            | eliminations `(l_intro, l_elim)` |
+| Even/odd              | numerals, `add1`, …            | parity lattice  | none                             |
+| First-order contracts | numerals, arithmetic, `Mon c q` | shared lattice  | failures: blame `(m, q)`         |
+
+Web assignment uses `Empty_set` rather than `unit`: `Eprim` then has no terms,
+and its cases are vacuous, instead of one operator with no meaning.
 
 ## What is reused unchanged
 
@@ -74,34 +87,140 @@ parameter. (Checked by reading the uses, not yet by removing them.)
 
 ## Step 1: `Eprim` and the primitive parameter
 
-Add one generic form `Eprim x l op ys k` to `LabeledANF`: apply operator `op`
-to the operands `ys` at site `l`, bind the result to `x`, continue with `k`.
-Literals are operators with no operands. It has the same shape as `Econstr` /
-`Eproj`, so `acheck` and `cbstep` each get one generic rule, plus a failure
-rule, rather than one rule per operator. Every induction over `exp`, `acheck`
-and `cbstep` gains one case, close to the existing `Econstr` / `Eproj` cases.
+Add one generic form `Eprim x l_i l_e p ys k` to `LabeledANF` (and
+`Eprim x w_i w_e p ys k` to `LambdaWeb`): apply operator `p` to the operands
+`ys`, bind the result to `x`, continue with `k`. It has the same shape as
+`Econstr` / `Eproj`, so `acheck` and `cbstep` each get one generic rule, plus a
+failure rule, rather than one rule per operator. Every induction over `exp`,
+`acheck` and `cbstep` gains one case, close to the existing `Econstr` /
+`Eproj` cases.
 
-The parameter (working name `PRIM_PARAMS`) supplies:
+### Two labels (two webs)
 
-- `op`, the operators;
-- `bval`, abstract base values with a top element, and
-  `γ : bval → Z → Prop` (`γ top` = every integer);
-- a concrete semantics `op_sem : op → list cval → Ok v | Fail f`;
-- an abstract semantics `aop : label → op → list aval → avals × failures`,
+Every existing form plays one role: `Econstr` / `Efun` introduce, `Eapp` /
+`Eproj` / `Ecase` eliminate. A primitive does both: it eliminates its operands
+and introduces its result.
+
+- `l_e` is where every operand is eliminated: interactions
+  `(label_of v, l_e)`. In `LambdaWeb`, each operand must be tagged `w_e`, as
+  `BStep_proj` / `BStep_case` / `BStep_app` match the value's tag against the
+  site's web.
+- `l_i` tags the result: `AVbase l_i b`, `Tag w_i (Vbase n)`.
+
+With a single label, the site would be both an elimination node and an
+introduction node, and web assignment would merge the operands' web with the
+result's web (for `x + y`, an unboxed operand would force an unboxed result).
+
+All operands share `l_e`, which puts operands from different webs into one
+web. That is right when the operator needs one representation for all its
+operands. A list of elimination labels, one per operand, is the finer option
+if ever needed. Both labels must be fresh: `has_label` and `unique_label`
+count both.
+
+**There is no purely eliminating primitive.** Without effects, a primitive
+must hand something back, so its result is always introduced. The other
+direction does occur: a literal has no operands, so `l_e` is vacuous. A
+vacuous label (an unconstrained web in `LambdaWeb`) costs nothing.
+
+**Identity-like primitives** (a monitor on success) return their operand. If
+the rule retagged the result, the operand's tag `w_e` would silently become
+`w_i`, a representation change that `LambdaWeb` has no coercion for. The
+language's `pstep` therefore either returns the operand unchanged, tag and
+all (so `l_i` / `w_i` is vacuous for that primitive), or requires
+`w_e = w_i`. Returning the operand unchanged is cleaner: it adds no constraint
+for web assignment.
+
+### A separate `pstep` per language
+
+Each language takes its own concrete semantics for primitives, over its own
+tagged values:
+
+| Development      | Tagged value           | `pstep` over        |
+|------------------|------------------------|---------------------|
+| `LabeledANF`     | `TAG label val`        | `list wval`         |
+| `LambdaWeb`      | `TAG web val`          | `list wval`         |
+| `AAM` (`cbstep`) | `CTAG A (c, l) cval`   | `list clval`        |
+
+Taking tagged values lets `pstep`:
+- inspect any operand, not only base values (`Mon int?` must fail on a
+  closure);
+- return an operand unchanged, keeping its tag (identity-like primitives);
+- build a fresh base value tagged at the introduction site.
+
+A `Context` can be declared partway through a Section, after the value
+inductive, so `pstep : label → prim → list wval → …` (a web instead of a
+label in `LambdaWeb`: the introduction tag for a fresh result) is legal;
+closing the Section makes it depend on `prim` and `pval` automatically.
+
+The cost is one compatibility obligation per pair of semantics that are
+related by a proof:
+- `AAM`'s `pstep` and `LabeledANF`'s `pstep` agree after erasing the
+  analysis-result tags (wherever `cbstep` is related to `bstep`);
+- `LambdaWeb`'s `pstep` and `LabeledANF`'s `pstep` agree under the
+  label-to-web assignment (for the web-assignment equivalence).
+
+For each instance these should be direct, since the three versions differ
+only in the tags they carry.
+
+### How the parameters are passed
+
+Because `prim` is abstract, `exp` depends on it, and so does everything that
+mentions `exp`. Two layers:
+
+- **Language files** (`LabeledANF`, `LambdaWeb`, `Label`, `WebAssignANF`, …):
+  Section `Context` parameters `prim`, `pval`, and that language's `pstep`.
+  `exp` becomes `exp prim`, and `bstep` takes `pstep`. `prim` is marked
+  implicit, so statements still read `exp`. Section variables do not cross
+  files, so each file declares its own `Context`. The change is mechanical
+  but touches every file. This refactoring is wanted independently of this
+  plan.
+- **`AAM`**: still the only functor. It takes a second module argument,
+  `Module AAM (Import P : AAM_PARAMS) (Import Q : PRIM_PARAMS)`, and works
+  over `exp Q.prim`. `prim` and `aprim` cannot be split between a Context
+  parameter and the module types, since the type of `aprim` mentions `prim`
+  and a module type cannot refer to a Section variable. The soundness
+  obligation relates `AAM`'s `pstep` and `aprim`, so they live in the same
+  place.
+
+`PRIM_PARAMS` supplies:
+
+- `prim`, the operators;
+- `pval`, concrete base values (integers, for the instances here), and
+  `bval`, abstract base values with a top element, with
+  `γ : bval → pval → Prop` (`γ top` = every value);
+- `AAM`'s concrete semantics, over `cbstep`'s tagged values:
+  `pstep : label → prim → list clval → Ok v | Fail f` (the label is `l_i`,
+  for tagging a fresh result);
+- an abstract semantics `aprim : label → prim → list aval → avals × failures`,
   giving the possible values and the possible failures;
 - soundness: if the abstract operands approximate the concrete ones, then
-  `aop` covers the concrete outcome (value via `approx_val`, failure via the
-  failure set).
+  `aprim` covers the concrete outcome (value via `approx_val`, failure via
+  the failure set).
 
-Changes to the framework:
+Each instance is a small module implementing `PRIM_PARAMS`, followed by
+`Module A := AAM P Q`. Applying a functor does not re-check proofs. For web
+assignment (`prim := Empty_set`), every `pstep` and `aprim` is an elimination
+of the empty type. An instance that does not care about an operator says
+explicitly what happens (normally "returns `top`" or "fails"); a default
+module keeps instances short.
 
-- `aval` gains `AVbase : label → bval → aval`. Base values are tagged with
-  their introduction site (the `Eprim` that produced them), so the interaction
-  instance can say which site introduced a value a later primitive
-  eliminates. Instances that don't care ignore the label. The relation keeps
-  one shape: `approx_val' A (AVbase l b) (CVint n) := γ b n`.
-- `cval` gains integers; `cres` gains a failure result `CFail f`.
-- **Open world.** Operands from outside the component are `AVtop`; `aop`
+Use `<:` for the module types so the definitions inside stay visible. Fall
+back to a Section `Context` record inside the functor body (a Section inside a
+Module is allowed) if stacking functor arguments becomes awkward.
+
+### Changes to the framework
+
+- `aval` gains `AVbase : label → bval → aval`, tagged with the introduction
+  label `l_i`, so the interaction instance can say which site introduced a
+  value a later primitive eliminates. Instances that don't care ignore the
+  label. The relation keeps one shape:
+  `approx_val' A (AVbase l b) (CVbase n) := γ b n`.
+- `cval` (and `val` in the language files) gains base values
+  `CVbase : pval → cval`; `cres` gains a failure result `CFail f`.
+- For an operand returned unchanged, the abstract result must approximate
+  the operand's actual tagged value, so `aprim` returns the operand's
+  abstract value set.
+- **Open world.** Operands from outside the component are `AVtop`; `aprim`
   must handle them (an arithmetic operator on `AVtop` yields `bval` top and
   may fail). The foreign-value validation of `Cbstep_proj`
   (`c' <> c -> … ∈ ai_esc A'`) carries over to operands.
@@ -156,16 +275,19 @@ which branches of an `even?` test can be taken.
 
 ### Monitors
 
-A monitor is a primitive: `Eprim x m (Mon c q) [y] k`.
+A monitor is a primitive: `Eprim x l_i m (Mon c q) [y] k`.
 
 - `c` is a built-in flat contract (`int?`, `even?`, …) and is a static
   argument of the operator, so contracts are not values.
 - `q` is the party to blame. One party is enough: the `(pos, neg)` pair only
   exists so that arrow contracts can swap parties on the domain, and a flat
   check only ever blames whoever supplied the value.
-- The monitor site is the `Eprim` label `m`.
+- The monitor site is the elimination label `m` (where the operand is
+  checked); blame at `m` is owned by the component containing the `Eprim`.
 - Concretely: if `y`'s value satisfies `c`, bind `x` to it and continue;
   otherwise fail with `CFail (m, q)`.
+- On success, `pstep` returns a non-base operand unchanged (tag and all), and
+  returns a fresh copy tagged at `l_i` for a base operand (see below).
 
 ### Contracts on functions
 
@@ -200,16 +322,23 @@ argument or result, such as `(int? → int?) → int?`. Those need guards.
 
 ### Abstract monitors and refinement
 
-`aop (Mon c q)` on an abstract operand:
+`aprim (Mon c q)` on an abstract operand:
 
 - passes only, if every concrete value it stands for satisfies `c`;
 - blames `(m, q)` only, if none does;
 - does both otherwise, which is always the case for `AVtop`.
 
 On the pass branch it returns the **refined** value when the lattice can
-express `c`: `aop (Mon int? q) [AVtop]` passes with an integer abstract value
+express `c`: `aprim (Mon int? q) [AVtop]` passes with an integer abstract value
 and blames `(m, q)`. `x` lives at its own address, so the refinement stays on
-that path. Sharing one lattice between even/odd and contracts (integer-ness,
+that path.
+
+This is why a passing monitor copies a base operand rather than returning it
+unchanged. An operand returned unchanged keeps its tag, so its abstract value
+must approximate that tag: for an operand from the context that is `AVtop`,
+and the refinement would be lost. A fresh copy tagged at `l_i` can be
+approximated by the refined `AVbase l_i int`. Copying an integer is
+unobservable, so nothing is lost concretely. Sharing one lattice between even/odd and contracts (integer-ness,
 parity, top) makes this available.
 
 This fixes the precision problem of a refinement-free analysis. For
