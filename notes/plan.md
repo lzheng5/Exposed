@@ -55,6 +55,18 @@ Out of scope for now (see [Later](#later)):
 - **First-order contracts need no separate language.** A flat monitor is a
   primitive that may fail with blame. Guards, contract values and two-party
   blame are only needed for higher-order contracts.
+- **No higher-order primitives.** A primitive never calls a function. Calling
+  is a language form (`Eapp` / `Eletapp`), with its own fuel accounting and
+  compatibility proof. Anything that must call a function, such as a guard
+  for a higher-order contract, is a special language form, not a primitive.
+- **Primitives see only the shape of their operands** (decided for `LambdaANF`,
+  see [Status](#status-lambdaanf)): the whole of a base value, the tag and
+  arity of a constructor value, and the arity of a closure. A primitive returns a fresh base
+  value, one of its operands unchanged, or a failure. This is forced by the
+  logical relation: `V` relates closures only by their behavior (and arity),
+  so a primitive that looked inside a closure would not respect `V`. In
+  return, compatibility with `V` is a theorem (`pstep_V`) rather than a
+  per-instance obligation.
 
 | Instance              | `prim`                         | Abstract values | Observation                      |
 |-----------------------|--------------------------------|-----------------|----------------------------------|
@@ -168,12 +180,22 @@ Because `prim` is abstract, `exp` depends on it, and so does everything that
 mentions `exp`. Two layers:
 
 - **Language files** (`LabeledANF`, `LambdaWeb`, `Label`, `WebAssignANF`, …):
-  Section `Context` parameters `prim`, `pval`, and that language's `pstep`.
-  `exp` becomes `exp prim`, and `bstep` takes `pstep`. `prim` is marked
-  implicit, so statements still read `exp`. Section variables do not cross
-  files, so each file declares its own `Context`. The change is mechanical
-  but touches every file. This refactoring is wanted independently of this
-  plan.
+  the parameters are type classes, brought into each Section with
+  `` Context `{Σ : PrimSig} `{PS : @PrimSem Σ}. `` `PrimSig` bundles the types
+  (`prim`, `pval`, `pfail`); `PrimSem` gives `psem`. `exp` and `val` depend
+  only on `Σ`, and `bstep` also depends on `PS`. Section variables do not
+  cross files, so each file repeats that one `Context` line. The change is
+  mechanical but touches every file. This refactoring is wanted independently
+  of this plan.
+  - *Why type classes, not plain implicit `Context {prim pval pfail : Type}`:*
+    with plain implicits, `prim` is found only by unification, which fails on
+    terms that mention no `prim`, such as `occurs_free (Eapp f xs)` ("cannot
+    infer the implicit parameter prim"). Every file would then need local
+    notations (`Local Notation exp := (@exp prim)`, …) plus type ascriptions.
+    With classes, instance resolution picks up the Section's `Σ`, so no
+    notations or ascriptions are needed.
+  - One instance in scope at a time. That is enough as long as the languages
+    a proof relates share the same `Σ`.
 - **`AAM`**: still the only functor. It takes a second module argument,
   `Module AAM (Import P : AAM_PARAMS) (Import Q : PRIM_PARAMS)`, and works
   over `exp Q.prim`. `prim` and `aprim` cannot be split between a Context
@@ -229,6 +251,26 @@ Module is allowed) if stacking functor arguments becomes awkward.
   constant propagation are sibling instances of parity.
 
 Every proof that destructs `aval` is touched once.
+
+### Status: LambdaANF
+
+`theories/LambdaANF/ANF.v` and `Refl.v` have `Eprim` (written, not yet
+checked in Coq). This is the unlabelled language, so `Eprim x p ys k` carries
+no labels.
+
+- `PrimSem` supplies `psem : prim → list (pshape pval) → pout pval pfail`,
+  where `pshape` is `SBase n | SConstr c arity | SFun arity` and `pout` is
+  `PBase n | PArg j | PFail f`. `pstep` is derived from it: `PArg j` returns
+  operand `j` unchanged.
+- `val` gains `Vbase`, `res` gains `Fail`. A call whose body fails propagates
+  the failure (`BStep_letapp_Fail`).
+- Value relation: `Vbase n1 ~ Vbase n2` iff `n1 = n2`, and `Fail f1 ~ Fail f2`
+  iff `f1 = f2`. Related values have the same shape (`V_shape`), so
+  `pstep_V` and `prim_compat` hold for every instance.
+- Not decided yet: whether the labelled languages and `AAM` derive their
+  `pstep` from the same shared `psem`. Doing so would make the cross-language
+  compatibility obligations above (nearly) free.
+- Downstream `LambdaANF` / `TrivialAnnotate` files are not updated yet.
 
 ## Step 2: Observation parameter
 

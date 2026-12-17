@@ -13,12 +13,9 @@ From LambdaANF Require Import ANF.
 
 Section Refl.
 
-Context {prim pval pfail : Type} `{PS : PrimSem prim pval pfail}.
-
-Local Notation exp := (@ANF.exp prim).
-Local Notation val := (@ANF.val prim pval).
-Local Notation env := (@ANF.env prim pval).
-Local Notation res := (@ANF.res prim pval pfail).
+(* Parameters are found by instance resolution; see the comment on [PrimSig]
+   in ANF.v. *)
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
 
 (* Logical Relations *)
 Definition R' (P : nat -> val -> val -> Prop) (i : nat) (r1 : res) (r2 : res) :=
