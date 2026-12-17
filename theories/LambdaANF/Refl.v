@@ -22,7 +22,7 @@ Definition R' (P : nat -> val -> val -> Prop) (i : nat) (r1 : res) (r2 : res) :=
   match r1, r2 with
   | OOT, OOT => True
   | Res v1, Res v2 => P i v1 v2
-  | Fail f1, Fail f2 => f1 = f2
+  | Err f1, Err f2 => f1 = f2
   | _, _ => False
   end.
 
@@ -514,7 +514,7 @@ Proof.
       inv Hap; eauto.
       inv H2; eauto.
     + (* the callee fails *)
-      destruct (Ha (S c) (Fail fl)) as [j1 [ra [Hap Rra]]]; try lia; eauto.
+      destruct (Ha (S c) (Err fl)) as [j1 [ra [Hap Rra]]]; try lia; eauto.
       exists j1, ra.
       destruct ra as [| va | fl']; simpl in Rra; try contradiction.
       subst fl'.
@@ -567,7 +567,7 @@ Proof.
       end.
       destruct o2 as [v' | fl']; simpl in Ho; try contradiction.
       subst fl'.
-      exists 1, (Fail fl); split; [eauto | simpl; reflexivity].
+      exists 1, (Err fl); split; [eauto | simpl; reflexivity].
 Qed.
 
 Lemma case_nil_compat x:

@@ -12,7 +12,7 @@ Export Base.
 
 (* The language is parameterized by
    - [PrimSig] : the types [prim] (operators), [pval] (base values) and
-                 [pfail] (failure payloads, e.g. blame);
+                 [perr] (failure payloads, e.g. blame);
    - [PrimSem] : the meaning of each operator, [psem].
 
    Both are type classes so that the parameters are found by instance
@@ -50,22 +50,22 @@ Arguments SBase {pval} _.
 Arguments SConstr {pval} _ _.
 Arguments SFun {pval} _.
 
-Inductive pout (pval pfail : Type) : Type :=
-| PBase : pval -> pout pval pfail     (* a fresh base value *)
-| PArg : nat -> pout pval pfail         (* the j-th operand, unchanged *)
-| PFail : pfail -> pout pval pfail.   (* failure *)
+Inductive pout (pval perr : Type) : Type :=
+| PBase : pval -> pout pval perr     (* a fresh base value *)
+| PArg : nat -> pout pval perr         (* the j-th operand, unchanged *)
+| PErr : perr -> pout pval perr.   (* failure *)
 
-Arguments PBase {pval pfail} _.
-Arguments PArg {pval pfail} _.
-Arguments PFail {pval pfail} _.
+Arguments PBase {pval perr} _.
+Arguments PArg {pval perr} _.
+Arguments PErr {pval perr} _.
 
 Class PrimSig :=
   { prim : Type;
     pval : Type;
-    pfail : Type }.
+    perr : Type }.
 
 Class PrimSem `{Σ : PrimSig} :=
-  { psem : prim -> list (pshape pval) -> pout pval pfail }.
+  { psem : prim -> list (pshape pval) -> pout pval perr }.
 
 Section Lang.
 
@@ -155,18 +155,18 @@ Definition shape (v : val) : pshape pval :=
 
 (* [inl v]: the result value; [inr f]: failure.
    [None] only when [psem] picks an operand index that is out of range. *)
-Definition pstep (p : prim) (vs : list val) : option (val + pfail) :=
+Definition pstep (p : prim) (vs : list val) : option (val + perr) :=
   match psem p (map shape vs) with
   | PBase n => Some (inl (Vbase n))
   | PArg j => option_map inl (nth_error vs j)
-  | PFail f => Some (inr f)
+  | PErr f => Some (inr f)
   end.
 
 (* Result *)
 Inductive res : Type :=
 | OOT
 | Res : val -> res
-| Fail : pfail -> res.
+| Err : perr -> res.
 
 #[local] Hint Constructors res : core.
 
@@ -207,13 +207,13 @@ Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep_fuel ρ'' e c OOT ->
     bstep ρ (Eletapp x f xs k) c OOT
 
-| BStep_letapp_Fail :
+| BStep_letapp_Err :
   forall {x f f' xs k ρ' xs' e vs ρ'' c fl},
     M.get f ρ = Some (Vfun f' ρ' xs' e) ->
     get_list xs ρ = Some vs ->
     set_lists xs' vs (M.set f' (Vfun f' ρ' xs' e) ρ') = Some ρ'' ->
-    bstep_fuel ρ'' e c (Fail fl) ->
-    bstep ρ (Eletapp x f xs k) c (Fail fl)
+    bstep_fuel ρ'' e c (Err fl) ->
+    bstep ρ (Eletapp x f xs k) c (Err fl)
 
 | BStep_constr :
   forall {x t xs e r vs c},
@@ -242,11 +242,11 @@ Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep_fuel (M.set x v ρ) k c r ->
     bstep ρ (Eprim x p ys k) c r
 
-| BStep_prim_fail :
+| BStep_prim_err :
   forall {x p ys k vs fl},
     get_list ys ρ = Some vs ->
     pstep p vs = Some (inr fl) ->
-    bstep ρ (Eprim x p ys k) 0 (Fail fl)
+    bstep ρ (Eprim x p ys k) 0 (Err fl)
 
 with bstep_fuel (ρ : env) : exp -> fuel -> res -> Prop :=
 | BStepF_OOT :
@@ -305,7 +305,7 @@ Proof.
     subst.
     edestruct IHbstep0; eauto.
   - inv H4.
-  - (* letapp_Fail *)
+  - (* letapp_Err *)
     discriminate.
   - inv H1.
     rewrite H in H8; inv H8.
@@ -325,7 +325,7 @@ Proof.
                rewrite Ha in Hb; inv Hb
            end.
     edestruct IHbstep; eauto.
-  - (* prim_fail *)
+  - (* prim_err *)
     discriminate.
   - inv H0.
   - inv H0.
