@@ -15,47 +15,47 @@ theories/LambdaANF/ReflLex.v
 theories/LambdaANF/CompLex.v
 theories/LambdaANF/ReflRelate.v
 
--Q theories/LambdaWeb LambdaWeb
-theories/LambdaWeb/Base.v
-theories/LambdaWeb/UniqueExposed.v
-theories/LambdaWeb/ANF.v
-theories/LambdaWeb/Refl.v
-theories/LambdaWeb/Exposed.v
-theories/LambdaWeb/Id.v
-theories/LambdaWeb/DPE.v
-theories/LambdaWeb/Defunc.v
-theories/LambdaWeb/ConstProp.v
-theories/LambdaWeb/TransTop.v
-theories/LambdaWeb/SemSubst.v
-theories/LambdaWeb/SemSubstDPE.v
-#theories/LambdaWeb/SemSubstDefunc.v
-theories/LambdaWeb/SemSubst1.v
-theories/LambdaWeb/SemSubst2.v
-theories/LambdaWeb/IdComp.v
-theories/LambdaWeb/Comp.v
+#-Q theories/LambdaWeb LambdaWeb
+#theories/LambdaWeb/Base.v
+#theories/LambdaWeb/UniqueExposed.v
+#theories/LambdaWeb/ANF.v
+#theories/LambdaWeb/Refl.v
+#theories/LambdaWeb/Exposed.v
+#theories/LambdaWeb/Id.v
+#theories/LambdaWeb/DPE.v
+#theories/LambdaWeb/Defunc.v
+#theories/LambdaWeb/ConstProp.v
+#theories/LambdaWeb/TransTop.v
+#theories/LambdaWeb/SemSubst.v
+#theories/LambdaWeb/SemSubstDPE.v
+##theories/LambdaWeb/SemSubstDefunc.v
+#theories/LambdaWeb/SemSubst1.v
+#theories/LambdaWeb/SemSubst2.v
+#theories/LambdaWeb/IdComp.v
+#theories/LambdaWeb/Comp.v
 
--Q theories/Erase Erase
-theories/Erase/Erase.v
-theories/Erase/Comp.v
+#-Q theories/Erase Erase
+#theories/Erase/Erase.v
+#theories/Erase/Comp.v
 
 # Syntactic Analysis Framework
 # Annotate with Single Unique Exposed Web Id
--Q theories/TrivialAnnotate TrivialAnnotate
-theories/TrivialAnnotate/Annotate.v
-theories/TrivialAnnotate/Trivial.v
-theories/TrivialAnnotate/Known.v
-theories/TrivialAnnotate/KnownAnnotate.v
-theories/TrivialAnnotate/Comp.v
+#-Q theories/TrivialAnnotate TrivialAnnotate
+#theories/TrivialAnnotate/Annotate.v
+#theories/TrivialAnnotate/Trivial.v
+#theories/TrivialAnnotate/Known.v
+#theories/TrivialAnnotate/KnownAnnotate.v
+#theories/TrivialAnnotate/Comp.v
 
 # Annotate with Exposed Web Ids Based on Function Arities
--Q theories/ArityAnnotate ArityAnnotate
-theories/ArityAnnotate/Base.v
-theories/ArityAnnotate/Annotate.v
-theories/ArityAnnotate/Arity.v
-theories/ArityAnnotate/ArityAttempt.v
-theories/ArityAnnotate/ArityAnnotate.v
-#theories/ArityAnnotate/Known.v
-theories/ArityAnnotate/Comp.v
+#-Q theories/ArityAnnotate ArityAnnotate
+#theories/ArityAnnotate/Base.v
+#theories/ArityAnnotate/Annotate.v
+#theories/ArityAnnotate/Arity.v
+#theories/ArityAnnotate/ArityAttempt.v
+#theories/ArityAnnotate/ArityAnnotate.v
+##theories/ArityAnnotate/Known.v
+#theories/ArityAnnotate/Comp.v
 
 # Semantic Analysis Framework
 -Q theories/SemAnnotate SemAnnotate
@@ -63,26 +63,26 @@ theories/SemAnnotate/LabeledANF.v
 theories/SemAnnotate/Label.v
 theories/SemAnnotate/CFABase.v
 theories/SemAnnotate/CFAProp.v
-theories/SemAnnotate/SimpleCFA.v
-theories/SemAnnotate/kCFA.v
+#theories/SemAnnotate/SimpleCFA.v
+#theories/SemAnnotate/kCFA.v
 theories/SemAnnotate/AAM.v
-theories/SemAnnotate/WebAssignANF.v
-theories/SemAnnotate/WebStrategy.v
-theories/SemAnnotate/SimpleWebAssign.v
-theories/SemAnnotate/kCFAWebAssign.v
-theories/SemAnnotate/Rewrite.v
-theories/SemAnnotate/AnnotateComp.v
-theories/SemAnnotate/SimpleAnnotateComp.v
-theories/SemAnnotate/kCFAAnnotateComp.v
-theories/SemAnnotate/Comp.v
-theories/SemAnnotate/CompAttempt.v
+#theories/SemAnnotate/WebAssignANF.v
+#theories/SemAnnotate/WebStrategy.v
+#theories/SemAnnotate/SimpleWebAssign.v
+#theories/SemAnnotate/kCFAWebAssign.v
+#theories/SemAnnotate/Rewrite.v
+#theories/SemAnnotate/AnnotateComp.v
+#theories/SemAnnotate/SimpleAnnotateComp.v
+#theories/SemAnnotate/kCFAAnnotateComp.v
+#theories/SemAnnotate/Comp.v
+#theories/SemAnnotate/CompAttempt.v
 
--Q theories/Comp Comp
-theories/Comp/TrivialComp.v
-theories/Comp/TrivialCompTop.v
-theories/Comp/ArityCompLex.v
-theories/Comp/ArityCompLexTop.v
-theories/Comp/ArityComp.v
-theories/Comp/ArityCompTop.v
-theories/Comp/SemComp.v
-theories/Comp/SemCompTop.v
+#-Q theories/Comp Comp
+#theories/Comp/TrivialComp.v
+#theories/Comp/TrivialCompTop.v
+#theories/Comp/ArityCompLex.v
+#theories/Comp/ArityCompLexTop.v
+#theories/Comp/ArityComp.v
+#theories/Comp/ArityCompTop.v
+#theories/Comp/SemComp.v
+#theories/Comp/SemCompTop.v

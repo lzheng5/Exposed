@@ -13,6 +13,13 @@ From SemAnnotate Require Import LabeledANF.
 Module A0 := LambdaANF.ANF.
 Module A1 := LabeledANF.
 
+(* Both languages are parameterized by the same primitives (see ANF.v). As in
+   ANF.v, the parameters are found by instance resolution, so [A0.exp],
+   [A1.wval], ... elaborate without annotations inside the section. *)
+Section Label.
+
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
+
 (* Attach Unique Labels *)
 
 (* Specification *)
@@ -58,6 +65,14 @@ Inductive trans (Γ : vars) : label -> A0.exp -> label -> A1.exp -> Prop :=
     trans (x |: Γ) l1 k0 l2 k1 ->
     trans Γ l0 (A0.Eproj x n y k0) l2 (A1.Eproj x l0 n y k1)
 
+| Trans_prim :
+  forall {x p ys k0 k1 l0 l1 l2 l3},
+    (FromList ys \subset Γ) ->
+    l1 = next_label l0 ->
+    l2 = next_label l1 ->
+    trans (x |: Γ) l2 k0 l3 k1 ->
+    trans Γ l0 (A0.Eprim x p ys k0) l3 (A1.Eprim x l0 l1 p ys k1)
+
 | Trans_case :
   forall l2 {x cl0 cl1 l0 l1},
     (x \in Γ) ->
@@ -76,8 +91,8 @@ with trans_case (Γ : vars) : label -> list (ctor_tag * A0.exp) -> label -> list
     trans_case Γ l1 cl0 l2 cl1 ->
     trans_case Γ l0 ((t, e0) :: cl0) l2 ((t, e1) :: cl1).
 
-Hint Constructors trans : core.
-Hint Constructors trans_case : core.
+#[local] Hint Constructors trans : core.
+#[local] Hint Constructors trans_case : core.
 
 Scheme trans_mut := Induction for trans Sort Prop
 with trans_case_mut := Induction for trans_case Sort Prop.
@@ -91,8 +106,15 @@ Proof.
                                             Pos.le l0 l1);
     simpl; intros;
     try Pos.order;
+    try (pose proof (next_label_le l0); pose proof (next_label_le (next_label l0));
+         Pos.order);
     try (pose proof (next_label_le l0); subst l1; eauto;
          Pos.order).
+  (* Trans_prim: [l0 <= next_label l0 <= next_label (next_label l0) <= l3] *)
+  subst.
+  eapply Pos.le_trans; [apply next_label_le |].
+  eapply Pos.le_trans; eauto.
+  eapply next_label_le; eauto.
 Qed.
 
 Lemma trans_case_le Γ l1 cl1 l2 cl2 :
@@ -179,6 +201,17 @@ Proof.
       Pos.order.
     + eapply IHtrans in H7; eauto; inv H7.
       pose proof (next_label_lt l0).
+      split; Pos.order.
+  - (* Trans_prim: the labels are [l0] (introduction), [l1] (elimination) *)
+    eapply trans_le in H; eauto.
+    pose proof (next_label_lt l0).
+    pose proof (next_label_lt l1).
+    inv H0.
+    + split; Pos.order.
+    + split; Pos.order.
+    + match goal with
+      | [Hh : has_label _ _ |- _] => eapply IHtrans in Hh; eauto; inv Hh
+      end.
       split; Pos.order.
   - inv H.
     + split; try Pos.order.
@@ -294,6 +327,22 @@ Proof.
     eapply trans_inv in H; eauto; inv H.
     pose proof (next_label_lt l0).
     Pos.order.
+  - (* Trans_prim *)
+    constructor.
+    + intros Hc.
+      eapply trans_inv in H; eauto; inv H.
+      pose proof (next_label_lt l0).
+      pose proof (next_label_lt (next_label l0)).
+      Pos.order.
+    + intros Hc.
+      eapply trans_inv in H; eauto; inv H.
+      pose proof (next_label_lt l0).
+      pose proof (next_label_lt (next_label l0)).
+      Pos.order.
+    + intros Hc.
+      pose proof (next_label_lt l0).
+      Pos.order.
+    + auto.
   - destruct IHtrans as [L HU].
     econstructor; eauto.
     intros Hc.
@@ -325,6 +374,8 @@ Proof.
   - inv H0; auto.
   - inv H0; auto.
   - inv H0; auto.
+  - (* prim *)
+    inv H0; auto.
   - inv H; auto.
     + inv t.
       assert (A0.occurs_free_case ((c, e1) :: cl1) x0).
@@ -391,6 +442,15 @@ Inductive trans' (Γ : vars) : A0.exp -> A1.exp -> Prop :=
     trans' (x |: Γ) k0 k1 ->
     trans' Γ (A0.Eproj x n y k0) (A1.Eproj x l n y k1)
 
+| Trans'_prim :
+  forall {x p ys k0 k1 li le},
+    (~ li \in has_label k1) ->
+    (~ le \in has_label k1) ->
+    li <> le ->
+    (FromList ys \subset Γ) ->
+    trans' (x |: Γ) k0 k1 ->
+    trans' Γ (A0.Eprim x p ys k0) (A1.Eprim x li le p ys k1)
+
 | Trans'_case :
   forall {x cl0 cl1 l L},
     (~ l \in L) ->
@@ -409,8 +469,8 @@ with trans_case' (Γ : vars) : list (ctor_tag * A0.exp) -> list (ctor_tag * A1.e
     trans_case' Γ cl0 cl1 L ->
     trans_case' Γ ((c, e0) :: cl0) ((c, e1) :: cl1) ((has_label e1) :|: L).
 
-Hint Constructors trans' : core.
-Hint Constructors trans_case' : core.
+#[local] Hint Constructors trans' : core.
+#[local] Hint Constructors trans_case' : core.
 
 Scheme trans'_mut := Induction for trans' Sort Prop
 with trans_case'_mut := Induction for trans_case' Sort Prop.
@@ -477,6 +537,23 @@ Proof.
     eapply trans_inv in H; eauto; inv H.
     pose proof (next_label_lt l0).
     Pos.order.
+  - (* Trans_prim *)
+    constructor.
+    + intros Hc.
+      eapply trans_inv in H; eauto; inv H.
+      pose proof (next_label_lt l0).
+      pose proof (next_label_lt (next_label l0)).
+      Pos.order.
+    + intros Hc.
+      eapply trans_inv in H; eauto; inv H.
+      pose proof (next_label_lt l0).
+      pose proof (next_label_lt (next_label l0)).
+      Pos.order.
+    + intros Hc.
+      pose proof (next_label_lt l0).
+      Pos.order.
+    + auto.
+    + auto.
   - destruct IHtrans as [L HU].
     econstructor; eauto.
     intros Hc.
@@ -518,6 +595,7 @@ Definition R' (P : nat -> A0.val -> A1.wval -> Prop) (i : nat) (r1 : A0.res) (r2
   match r1, r2 with
   | A0.OOT, A1.OOT => True
   | A0.Res v1, A1.Res v2 => P i v1 v2
+  | A0.Err f1, A1.Err f2 => f1 = f2
   | _, _ => False
   end.
 
@@ -533,6 +611,8 @@ Fixpoint V (i : nat) (v1 : A0.val) (wv2 : A1.wval) {struct i} : Prop :=
   match wv2 with
   | A1.TAG _ l2 v2 =>
       match v1, v2 with
+      | A0.Vbase n1, A1.Vbase n2 => n1 = n2
+
       | A0.Vconstr c1 vs1, A1.Vconstr c2 vs2 =>
         c1 = c2 /\
         match i with
@@ -710,15 +790,18 @@ Proof.
     + destruct H0 as [Hc HV]; subst.
       repeat split; auto.
       eapply Forall2_length; eauto.
+    + simpl in *; auto.
   - repeat (split; auto).
-    destruct v1; destruct v; try contradiction;
-      destruct H0 as [Hlen HV]; subst.
-    + split; auto; intros.
+    destruct v1; destruct v; try contradiction.
+    + destruct H0 as [Hlen HV]; subst.
+      split; auto; intros.
       specialize (HV j0 vs1 vs2 ρ3 ρ4).
       rewrite normalize_step in *; try lia.
       apply HV; eauto; lia.
-    + repeat split; auto.
+    + destruct H0 as [Hlen HV]; subst.
+      repeat split; auto.
       eapply V_mono_Forall_aux; eauto; lia.
+    + simpl in *; auto.
 Qed.
 
 Lemma V_mono_Forall {vs1 vs2} i j :
@@ -910,6 +993,13 @@ Proof.
       split; auto.
       inv Hr1; eauto.
       inv H4; eauto.
+    + destruct (Ha i ρ1 ρ2) with (j1 := (S c)) (r1 := A0.Err fl) as [j2 [r2 [Hr1 HR]]]; try lia; eauto.
+      exists j2, r2.
+      destruct r2; try contradiction.
+      simpl in HR; subst.
+      split; [| exact eq_refl].
+      inv Hr1; eauto.
+      inv H4; eauto.
 Qed.
 
 Lemma constr_compat Γ x l t xs k k' :
@@ -961,6 +1051,110 @@ Proof.
     + eapply G_set; eauto.
       eapply G_mono with (S i0); eauto; try lia.
     + exists (S j2), r2; split; eauto.
+Qed.
+
+(* Related values have the same shape, so a primitive cannot tell them apart.
+   This is what makes every primitive compatible with [V], with no
+   per-instance obligation (see ANF.v). *)
+Lemma V_wshape {i v1 v2} :
+  V i v1 v2 ->
+  A0.shape v1 = A1.wshape v2.
+Proof.
+  intros HV.
+  destruct v2 as [l v2].
+  destruct i; destruct v1; destruct v2; simpl in HV;
+    try contradiction; simpl.
+  - destruct HV as [Hlen _]; f_equal; exact Hlen.
+  - destruct HV as [Hc HV]; subst; f_equal; exact HV.
+  - subst; reflexivity.
+  - destruct HV as [Hlen _]; f_equal; exact Hlen.
+  - destruct HV as [Hc HV]; subst; f_equal; eapply Forall2_length; eauto.
+  - subst; reflexivity.
+Qed.
+
+Lemma V_wshape_Forall {i vs1 vs2} :
+  Forall2 (V i) vs1 vs2 ->
+  map A0.shape vs1 = map A1.wshape vs2.
+Proof.
+  intros H.
+  induction H; simpl; auto.
+  f_equal; auto.
+  eapply V_wshape; eauto.
+Qed.
+
+Lemma pstep_V_inl {i p vs1 vs2 v1} l :
+  Forall2 (V i) vs1 vs2 ->
+  A0.pstep p vs1 = Some (inl v1) ->
+  exists v2,
+    A1.pstep l p vs2 = Some (inl v2) /\
+      V i v1 v2.
+Proof.
+  intros Hvs Hp.
+  unfold A0.pstep in Hp.
+  unfold A1.pstep.
+  rewrite <- (V_wshape_Forall Hvs).
+  revert Hp.
+  destruct (psem p (map A0.shape vs1)) as [n | j | fl]; simpl; intros Hp.
+  - inv Hp.
+    eexists; split; [reflexivity |].
+    destruct i; simpl; reflexivity.
+  - revert Hp.
+    destruct (nth_error vs1 j) as [u1 |] eqn:Hn1; simpl; intros Hp; inv Hp.
+    destruct (Forall2_nth_error Hn1 Hvs) as [u2 [Hn2 Hu]].
+    exists u2; rewrite Hn2; split; [reflexivity | exact Hu].
+  - discriminate.
+Qed.
+
+Lemma pstep_V_inr {i p vs1 vs2 fl} l :
+  Forall2 (V i) vs1 vs2 ->
+  A0.pstep p vs1 = Some (inr fl) ->
+  A1.pstep l p vs2 = Some (inr fl).
+Proof.
+  intros Hvs Hp.
+  unfold A0.pstep in Hp.
+  unfold A1.pstep.
+  rewrite <- (V_wshape_Forall Hvs).
+  revert Hp.
+  destruct (psem p (map A0.shape vs1)) as [n | j | f]; simpl; intros Hp.
+  - discriminate.
+  - revert Hp.
+    destruct (nth_error vs1 j) as [u1 |] eqn:Hn1; simpl; intros Hp; try discriminate.
+  - inv Hp. auto.
+Qed.
+
+(* The introduction label [li] tags a fresh result; the elimination label [le]
+   plays no role in the semantics. *)
+Lemma prim_compat Γ x p ys li le k k' :
+  (FromList ys \subset Γ) ->
+  trans_correct (x |: Γ) k k' ->
+  trans_correct Γ (A0.Eprim x p ys k) (A1.Eprim x li le p ys k').
+Proof.
+  unfold trans_correct, E, E'.
+  intros.
+  inv H3.
+  - exists 0, A1.OOT; split; simpl; auto.
+  - inv H4.
+    + (* BStep_prim *)
+      match goal with
+      | [Hg : get_list ys ρ1 = Some ?vs0, Hp : A0.pstep p ?vs0 = Some (inl ?v0) |- _] =>
+          destruct (G_get_list H1 ys vs0 H Hg) as [vs2 [Heqvs2 Hvs]];
+          destruct (pstep_V_inl li Hvs Hp) as [v2 [Hp2 Hv]];
+          edestruct (H0 i (M.set x v0 ρ1) (M.set x v2 ρ2)) with (j1 := c) (r1 := r1) as [j2 [r2 [Hk' Rr]]]; eauto; try lia
+      end.
+      * eapply G_set; eauto.
+      * exists (S j2), r2; split; eauto.
+        apply R_mono with (i - c); try lia; auto.
+    + (* BStep_prim_err *)
+      match goal with
+      | [Hg : get_list ys ρ1 = Some ?vs0, Hp : A0.pstep p ?vs0 = Some (inr ?fl0) |- _] =>
+          destruct (G_get_list H1 ys vs0 H Hg) as [vs2 [Heqvs2 Hvs]];
+          pose proof (pstep_V_inr li Hvs Hp) as Hp2;
+          exists 1, (A1.Err fl0)
+      end.
+      split.
+      * eapply A1.BStepF_Step.
+        eapply A1.BStep_prim_err; eauto.
+      * exact eq_refl.
 Qed.
 
 Lemma case_nil_compat Γ x l0:
@@ -1055,6 +1249,7 @@ Proof.
   - eapply letapp_compat; eauto.
   - eapply constr_compat; eauto.
   - eapply proj_compat; eauto.
+  - eapply prim_compat; eauto.
   - eapply case_compat; eauto.
   - eapply case_nil_compat'; eauto.
   - eapply case_cons_compat'; eauto.
@@ -1161,6 +1356,10 @@ Inductive val_ref_ : A0.val -> A1.wval -> Prop :=
   forall f1 ρ1 xs1 e1 l0 f2 ρ2 xs2 e2,
     val_ref_ (A0.Vfun f1 ρ1 xs1 e1) (Tag l0 (A1.Vfun f2 ρ2 xs2 e2))
 
+| Ref_Vbase :
+  forall n l0,
+    val_ref_ (A0.Vbase n) (Tag l0 (A1.Vbase n))
+
 | Ref_Vconstr_nil :
   forall c l0,
     val_ref_ (A0.Vconstr c []) (Tag l0 (A1.Vconstr c []))
@@ -1171,11 +1370,11 @@ Inductive val_ref_ : A0.val -> A1.wval -> Prop :=
     val_ref_ (A0.Vconstr c vs1) (Tag l0 (A1.Vconstr c vs2)) ->
     val_ref_ (A0.Vconstr c (v1 :: vs1)) (Tag l0 (A1.Vconstr c (v2 :: vs2))).
 
-Hint Constructors val_ref_ : core.
+#[local] Hint Constructors val_ref_ : core.
 
 Definition val_ref := val_ref_.
 
-Hint Unfold val_ref : core.
+#[local] Hint Unfold val_ref : core.
 
 Lemma val_ref_Vconstr c l0 vs1 vs2 :
   Forall2 val_ref vs1 vs2 ->
@@ -1200,6 +1399,7 @@ Proof.
 
     symmetry in Hlen.
     apply length_zero_iff_nil in Hlen; subst; auto.
+    econstructor; eauto.
   - destruct v2.
     pose proof (H 0) as H0; simpl in *.
     rename H0 into HV.
@@ -1223,10 +1423,16 @@ Proof.
     assert (HV0 : forall i, V i v1 t) by (intros; destruct (HV' i); auto).
     assert (HV1 : forall i, V i (A0.Vconstr c l) (Tag l0 (A1.Vconstr c l1))) by (intros; destruct (HV' i); auto).
 
-    auto.
+    econstructor; eauto.
   - specialize (H 0); simpl in *.
     destruct v2; try contradiction; auto.
     destruct v; try contradiction; auto.
+    econstructor; eauto.
+  - specialize (H 0).
+    destruct v2.
+    destruct v; simpl in H; try contradiction.
+    subst; auto.
+    econstructor; eauto.
 Qed.
 
 Corollary R_res_val_ref {v1 v2} :
@@ -1283,3 +1489,13 @@ Proof.
     eapply trans_correct_top_trans_correct in H0; eauto.
     eapply preserves_linking; eauto.
 Qed.
+
+End Label.
+
+(* Hints declared inside a section are local to it: re-declare them globally. *)
+Hint Constructors trans : core.
+Hint Constructors trans_case : core.
+Hint Constructors trans' : core.
+Hint Constructors trans_case' : core.
+Hint Constructors val_ref_ : core.
+Hint Unfold val_ref : core.

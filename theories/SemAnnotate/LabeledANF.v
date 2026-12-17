@@ -7,9 +7,35 @@ Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
 From Common Require Import Base Util.
+From LambdaANF Require Import ANF.
 Export Base.
 
 (* Untyped λANF with labels instead of web constraints *)
+
+(* Like LambdaANF/ANF.v, the language is parameterized by primitives, using the
+   same [PrimSig] / [PrimSem] type classes (imported from ANF.v; see the header
+   there for the design decisions: first-order primitives only, primitives see
+   only the shape of their operands). Inside [Section Lang] the parameters are
+   found by instance resolution, so no explicit specialization is needed.
+
+   Labels and primitives:
+   - [Eprim x wi we p ys k] carries two labels (see notes/plan.md, "Two
+     labels"): [we] is where every operand is eliminated, [wi] is where the
+     result is introduced. A primitive does both, and one label would merge
+     the two roles;
+   - a fresh base value produced by a primitive is tagged with [wi]; [we] has
+     no effect on the semantics, it only identifies the elimination site;
+   - an operand returned unchanged ([PArg j]) keeps the label it already has;
+   - [Err] is a result, as in ANF.v. *)
+
+(* A dedicated label for linking purposes *)
+(* Note it doesn't matter whether this label occurs inside a program body. *)
+(* Declared outside the section so it is not abstracted over [Σ]. *)
+Parameter l0 : label.
+
+Section Lang.
+
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
 
 (* Syntax *)
 Inductive exp : Type :=
@@ -19,9 +45,10 @@ Inductive exp : Type :=
 | Efun : var -> label -> list var -> exp -> exp -> exp
 | Econstr : var -> label -> ctor_tag -> list var -> exp -> exp
 | Ecase : var -> label -> list (ctor_tag * exp) -> exp
-| Eproj : var -> label -> nat -> var -> exp -> exp.
+| Eproj : var -> label -> nat -> var -> exp -> exp
+| Eprim : var -> label -> label -> prim -> list var -> exp -> exp.
 
-Hint Constructors exp : core.
+#[local] Hint Constructors exp : core.
 
 Lemma exp_ind' :
   forall P : exp -> Type,
@@ -37,35 +64,39 @@ Lemma exp_ind' :
         P e -> P (Ecase x w cl) -> P (Ecase x w ((c, e) :: cl))) ->
     (forall (x : var) w (n : nat) (v0 : var) (e : exp),
         P e -> P (Eproj x w n v0 e)) ->
+    (forall (x : var) wi we (p : prim) (ys : list var) (e : exp),
+        P e -> P (Eprim x wi we p ys e)) ->
     forall e : exp, P e.
 Proof.
-  intros P H1 H2 H3 H4 H5 H6 H7 H8.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9.
   fix exp_ind' 1.
   destruct e; try (now clear exp_ind'; eauto).
   - eapply H4; eapply exp_ind'; eauto.
   - eapply H3; eapply exp_ind'; eauto.
   - eapply H5. eapply exp_ind'; eauto.
-  - induction l0.
+  - induction l1.
     + eapply H6.
     + destruct a.
       eapply H7.
       eapply exp_ind'; eauto.
-      apply IHl0.
+      apply IHl1.
   - eapply H8. eapply exp_ind'; eauto.
+  - eapply H9. eapply exp_ind'; eauto.
 Qed.
 
 (* Tagged Value *)
 Inductive tag A : Type :=
 | TAG : label -> A -> tag A.
 
-Hint Constructors tag : core.
+#[local] Hint Constructors tag : core.
 
 (* Value *)
 Inductive val : Type :=
 | Vfun : var -> M.t (tag val) -> list var -> exp -> val
-| Vconstr : ctor_tag -> list (tag val) -> val.
+| Vconstr : ctor_tag -> list (tag val) -> val
+| Vbase : pval -> val.
 
-Hint Constructors val : core.
+#[local] Hint Constructors val : core.
 
 Definition wval := tag val.
 
@@ -74,12 +105,37 @@ Definition Tag w v := TAG val w v.
 (* Environment *)
 Definition env := M.t wval.
 
+(* Primitive Step *)
+(* The shape of a value ignores labels, as does the logical relation. *)
+Definition shape (v : val) : pshape pval :=
+  match v with
+  | Vbase n => SBase n
+  | Vconstr c vs => SConstr c (length vs)
+  | Vfun _ _ xs _ => SFun (length xs)
+  end.
+
+Definition wshape (v : wval) : pshape pval :=
+  match v with
+  | TAG _ _ v => shape v
+  end.
+
+(* [w] is the label of the primitive call, given to a fresh base value.
+   [inl v]: the result value; [inr fl]: failure.
+   [None] only when [psem] picks an operand index that is out of range. *)
+Definition pstep (w : label) (p : prim) (vs : list wval) : option (wval + perr) :=
+  match psem p (map wshape vs) with
+  | PBase n => Some (inl (Tag w (Vbase n)))
+  | PArg j => option_map inl (nth_error vs j)
+  | PErr fl => Some (inr fl)
+  end.
+
 (* Result *)
 Inductive res : Type :=
 | OOT
-| Res : wval -> res.
+| Res : wval -> res
+| Err : perr -> res.
 
-Hint Constructors res : core.
+#[local] Hint Constructors res : core.
 
 (* Big-step Semantics *)
 Definition fuel := nat.
@@ -120,6 +176,14 @@ Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep_fuel ρ'' e c OOT ->
     bstep ρ (Eletapp x f w xs k) c OOT
 
+| BStep_letapp_Err :
+  forall {x f f' w w' xs k ρ' xs' e vs ρ'' c fl},
+    M.get f ρ = Some (Tag w' (Vfun f' ρ' xs' e)) ->
+    get_list xs ρ = Some vs ->
+    set_lists xs' vs (M.set f' (Tag w' (Vfun f' ρ' xs' e)) ρ') = Some ρ'' ->
+    bstep_fuel ρ'' e c (Err fl) ->
+    bstep ρ (Eletapp x f w xs k) c (Err fl)
+
 | BStep_constr :
   forall {x w t xs e r vs c},
     get_list xs ρ = Some vs ->
@@ -140,6 +204,19 @@ Inductive bstep (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep_fuel ρ e c r ->
     bstep ρ (Ecase x w cl) c r
 
+| BStep_prim :
+  forall {x wi we p ys k vs v c r},
+    get_list ys ρ = Some vs ->
+    pstep wi p vs = Some (inl v) ->
+    bstep_fuel (M.set x v ρ) k c r ->
+    bstep ρ (Eprim x wi we p ys k) c r
+
+| BStep_prim_err :
+  forall {x wi we p ys k vs fl},
+    get_list ys ρ = Some vs ->
+    pstep wi p vs = Some (inr fl) ->
+    bstep ρ (Eprim x wi we p ys k) 0 (Err fl)
+
 with bstep_fuel (ρ : env) : exp -> fuel -> res -> Prop :=
 | BStepF_OOT :
   forall {e},
@@ -150,8 +227,8 @@ with bstep_fuel (ρ : env) : exp -> fuel -> res -> Prop :=
     bstep ρ e c r ->
     bstep_fuel ρ e (S c) r.
 
-Hint Constructors bstep : core.
-Hint Constructors bstep_fuel : core.
+#[local] Hint Constructors bstep : core.
+#[local] Hint Constructors bstep_fuel : core.
 
 Scheme bstep_ind' := Minimality for bstep Sort Prop
 with bstep_fuel_ind' := Minimality for bstep_fuel Sort Prop.
@@ -196,6 +273,8 @@ Proof.
     subst.
     edestruct IHbstep0; eauto.
   - inv H4.
+  - (* letapp_Err *)
+    discriminate.
   - inv H1.
     rewrite H in H9; inv H9.
     edestruct IHbstep; eauto.
@@ -207,6 +286,12 @@ Proof.
     rewrite H in H6; inv H6.
     destruct (find_tag_deterministic H0 H9); subst.
     edestruct IHbstep; eauto.
+  - (* prim *)
+    inv H2.
+    invc.
+    edestruct IHbstep; eauto.
+  - (* prim_err *)
+    discriminate.
   - inv H0.
   - inv H0.
     edestruct IHbstep; eauto.
@@ -266,6 +351,8 @@ Proof.
     inv Hcv.
     eapply IHbstep0 with (c0 := c'0); eauto; lia.
   - inv H3.
+  - (* letapp_Err *)
+    discriminate.
   - inv H1.
     inv Hc; invc.
     eapply IHbstep; eauto.
@@ -280,6 +367,12 @@ Proof.
     }
     inv He.
     eapply IHbstep; eauto.
+  - (* prim *)
+    inv H2.
+    inv Hc; invc.
+    eapply IHbstep; eauto.
+  - (* prim_err *)
+    discriminate.
   - inv H.
   - inv H0.
     inv Hc.
@@ -341,6 +434,23 @@ Lemma bstep_case_inv {ρ x l cl j r} :
       bstep_fuel ρ e j r.
 Proof. intros H; inv H; do 4 eexists; split; [eassumption | split; eassumption]. Qed.
 
+Lemma bstep_prim_inv {ρ x li le p ys k j r} :
+  bstep ρ (Eprim x li le p ys k) j r ->
+  exists vs,
+    get_list ys ρ = Some vs /\
+      ((exists v,
+           pstep li p vs = Some (inl v) /\
+             bstep_fuel (M.set x v ρ) k j r) \/
+         (exists fl,
+             pstep li p vs = Some (inr fl) /\ j = 0 /\ r = Err fl)).
+Proof.
+  intros H; inv H.
+  - eexists; split; [eassumption |].
+    left; eexists; split; eassumption.
+  - eexists; split; [eassumption |].
+    right; eexists; split; [eassumption | split; reflexivity].
+Qed.
+
 Lemma bstep_letapp_inv {ρ x f l xs k j r} :
   bstep ρ (Eletapp x f l xs k) j r ->
   exists w' f' ρ' xs' e vs ρ'',
@@ -351,7 +461,8 @@ Lemma bstep_letapp_inv {ρ x f l xs k j r} :
            j = j1 + j2 /\
              bstep_fuel ρ'' e j1 (Res v) /\
              bstep_fuel (M.set x v ρ) k j2 r) \/
-         (r = OOT /\ bstep_fuel ρ'' e j OOT)).
+         (r = OOT /\ bstep_fuel ρ'' e j OOT) \/
+         (exists fl, r = Err fl /\ bstep_fuel ρ'' e j (Err fl))).
 Proof.
   intros H; inv H.
   - do 7 eexists.
@@ -359,7 +470,10 @@ Proof.
     left; do 3 eexists; split; [reflexivity | split; eassumption].
   - do 7 eexists.
     split; [eassumption | split; [eassumption | split; [eassumption |]]].
-    right; split; [reflexivity | eassumption].
+    right; left; split; [reflexivity | eassumption].
+  - do 7 eexists.
+    split; [eassumption | split; [eassumption | split; [eassumption |]]].
+    right; right; eexists; split; [reflexivity | eassumption].
 Qed.
 
 Lemma find_tag_cons_inv {T : Type} {t e cl t' e'} :
@@ -447,9 +561,20 @@ Inductive occurs_free : exp -> vars :=
 | Free_case3 :
   forall y x c e w cl,
     occurs_free (Ecase x w cl) y ->
-    occurs_free (Ecase x w ((c, e) :: cl)) y.
+    occurs_free (Ecase x w ((c, e) :: cl)) y
 
-Hint Constructors occurs_free : core.
+| Free_prim1 :
+  forall y x wi we p ys k,
+    List.In y ys ->
+    occurs_free (Eprim x wi we p ys k) y
+
+| Free_prim2 :
+  forall y x wi we p ys k,
+    y <> x ->
+    occurs_free k y ->
+    occurs_free (Eprim x wi we p ys k) y.
+
+#[local] Hint Constructors occurs_free : core.
 
 (* Lemmas related to [occurs_free] *)
 Lemma free_constr_k_subset k x xs t w :
@@ -512,6 +637,45 @@ Proof.
   eapply free_proj_k_subset.
   apply Included_Union_compat; eauto.
   apply Included_refl.
+Qed.
+
+Lemma free_prim_k_subset k x wi we p ys :
+  (occurs_free k) \subset (x |: occurs_free (Eprim x wi we p ys k)).
+Proof.
+  unfold Ensembles.Included, Ensembles.In.
+  intros.
+  destruct (M.elt_eq x0 x); subst.
+  - apply Union_introl; auto.
+  - apply Union_intror.
+    unfold Ensembles.In.
+    eapply Free_prim2; eauto.
+Qed.
+
+Lemma free_prim_k_inv {x wi we p ys k Γ} :
+  occurs_free (Eprim x wi we p ys k) \subset Γ ->
+  occurs_free k \subset (x |: Γ).
+Proof.
+  intros.
+  eapply Included_trans.
+  eapply free_prim_k_subset.
+  apply Included_Union_compat; eauto.
+  apply Included_refl.
+Qed.
+
+Lemma free_prim_ys_subset x wi we p ys k :
+  FromList ys \subset occurs_free (Eprim x wi we p ys k).
+Proof.
+  unfold Ensembles.Included, Ensembles.In, FromList.
+  intros; auto.
+Qed.
+
+Lemma free_prim_ys_inv Γ x wi we p ys k :
+  occurs_free (Eprim x wi we p ys k) \subset Γ ->
+  FromList ys \subset Γ.
+Proof.
+  intros.
+  eapply Included_trans; eauto.
+  eapply free_prim_ys_subset; eauto.
 Qed.
 
 Lemma free_fun_compat e' e k' k f w xs :
@@ -721,10 +885,6 @@ Qed.
 
 (* Linking *)
 
-(* A dedicated label for linking purposes *)
-(* Note it doesn't matter whether this label occurs inside a program body. *)
-Parameter l0 : label.
-
 Definition link f x e1 e2 : exp :=
   Efun f l0 [] e1
     (Eletapp x f l0 [] e2).
@@ -756,11 +916,12 @@ Proof.
   - apply Free_letapp1; [exact Hxy | exact Hy].
 Qed.
 
-(* Source semantics of `link`: either out of time, or `e1` returns and `e2`
-   runs with its result bound to `x`. *)
+(* Source semantics of `link`: either out of time, or `e1` fails, or `e1`
+   returns and `e2` runs with its result bound to `x`. *)
 Lemma bstep_link_inv {ρ1 f x e1 e2 c r} :
   bstep_fuel ρ1 (link f x e1 e2) c r ->
   r = OOT \/
+    (exists fl, r = Err fl) \/
     exists c1 c2 v,
       c = S (S (c1 + c2)) /\
         bstep_fuel (M.set f (Tag l0 (Vfun f ρ1 [] e1)) ρ1) e1 c1 (Res v) /\
@@ -773,10 +934,10 @@ Proof.
   match goal with [Hb : bstep_fuel _ (Eletapp _ _ _ _ _) _ _ |- _] => inv Hb end;
   [left; reflexivity |].
   match goal with [Hb : bstep _ (Eletapp _ _ _ _ _) _ _ |- _] => inv Hb end;
-  [| left; reflexivity].
+  [| left; reflexivity | right; left; eexists; reflexivity].
   rewrite M.gss in *.
   repeat (simpl in *; match goal with [Heq : Some _ = Some _ |- _] => inv Heq end).
-  right.
+  right; right.
   do 3 eexists; split; [reflexivity | split; eassumption].
 Qed.
 
@@ -839,9 +1000,22 @@ Inductive has_label : exp -> labels :=
 | Lab_case3 :
   forall y l0 l1 cl c e,
     has_label (Ecase y l0 cl) l1 ->
-    has_label (Ecase y l0 ((c, e) :: cl)) l1.
+    has_label (Ecase y l0 ((c, e) :: cl)) l1
 
-Hint Constructors has_label : core.
+| Lab_prim1 :
+  forall x p ys li le k,
+    has_label (Eprim x li le p ys k) li
+
+| Lab_prim2 :
+  forall x p ys li le k,
+    has_label (Eprim x li le p ys k) le
+
+| Lab_prim3 :
+  forall x p ys li le l1 k,
+    has_label k l1 ->
+    has_label (Eprim x li le p ys k) l1.
+
+#[local] Hint Constructors has_label : core.
 
 Lemma has_label_dec e :
   Decidable (has_label e).
@@ -891,6 +1065,14 @@ Proof.
       destruct (Dec x0).
       * left; auto.
       * right; intro Hc; inv Hc; contradiction.
+  - destruct (M.elt_eq x0 wi) eqn:Hx; subst.
+    + left; auto.
+    + destruct (M.elt_eq x0 we) eqn:Hx'; subst.
+      * left; auto.
+      * inv IHe.
+        destruct (Dec x0).
+        -- left; auto.
+        -- right; intro Hc; inv Hc; contradiction.
 Qed.
 
 Lemma has_label_fun_body {f w xs e k} :
@@ -907,6 +1089,10 @@ Proof. fcrush. Qed.
 
 Lemma has_label_constr_cont {x w c xs k} :
   has_label k \subset has_label (Econstr x w c xs k).
+Proof. fcrush. Qed.
+
+Lemma has_label_prim_cont {x wi we p ys k} :
+  has_label k \subset has_label (Eprim x wi we p ys k).
 Proof. fcrush. Qed.
 
 Lemma has_label_proj_body {x w n y e} :
@@ -957,6 +1143,14 @@ Inductive unique_label : exp -> Prop :=
     unique_label k ->
     unique_label (Eproj x l n y k)
 
+| Unique_prim :
+  forall {x p ys k li le},
+    (~ li \in has_label k) ->
+    (~ le \in has_label k) ->
+    li <> le ->
+    unique_label k ->
+    unique_label (Eprim x li le p ys k)
+
 | Unique_case :
   forall {x l cl L},
     (~ l \in L) ->
@@ -974,8 +1168,8 @@ with unique_label_case : list (ctor_tag * exp) -> labels -> Prop :=
     unique_label_case cl L ->
     unique_label_case ((c , e) :: cl) ((has_label e) :|: L).
 
-Hint Constructors unique_label : core.
-Hint Constructors unique_label_case : core.
+#[local] Hint Constructors unique_label : core.
+#[local] Hint Constructors unique_label_case : core.
 
 Scheme unique_label_mut := Induction for unique_label Sort Prop
 with unique_label_case_mut := Induction for unique_label_case Sort Prop.
@@ -1004,6 +1198,10 @@ with wf_val' : val -> Prop :=
     wf_val' (Vconstr c vs) ->
     wf_val' (Vconstr c (v :: vs))
 
+| WF_Vbase :
+  forall n,
+    wf_val' (Vbase n)
+
 with wf_env : vars -> env -> Prop :=
 | WF_env :
   forall Γ ρ,
@@ -1011,9 +1209,9 @@ with wf_env : vars -> env -> Prop :=
     (forall x, x \in Γ -> exists v, ρ ! x = Some v) ->
     wf_env Γ ρ.
 
-Hint Constructors wf_val : core.
-Hint Constructors wf_val' : core.
-Hint Constructors wf_env : core.
+#[local] Hint Constructors wf_val : core.
+#[local] Hint Constructors wf_val' : core.
+#[local] Hint Constructors wf_env : core.
 
 Scheme wf_val_mut := Induction for wf_val Sort Prop
   with wf_val'_mut := Induction for wf_val' Sort Prop
@@ -1022,9 +1220,10 @@ Scheme wf_val_mut := Induction for wf_val Sort Prop
 (* Well-formed Result *)
 Inductive wf_res : res -> Prop :=
 | WF_OOT : wf_res OOT
-| WF_Res : forall v, wf_val v -> wf_res (Res v).
+| WF_Res : forall v, wf_val v -> wf_res (Res v)
+| WF_Err : forall fl, wf_res (Err fl).
 
-Hint Constructors wf_res : core.
+#[local] Hint Constructors wf_res : core.
 
 Lemma wf_env_get {Γ ρ} :
   wf_env Γ ρ ->
@@ -1140,6 +1339,24 @@ Proof.
   - inv H.
   - inv H; auto.
   - inv H0; constructor; eauto.
+  - inv H.
+Qed.
+
+Lemma wf_pstep {w p vs v} :
+  Forall wf_val vs ->
+  pstep w p vs = Some (inl v) ->
+  wf_val v.
+Proof.
+  intros Hvs Hp.
+  unfold pstep in Hp.
+  revert Hp.
+  destruct (psem p (map wshape vs)) as [n | j | fl]; simpl; intros Hp.
+  - inv Hp.
+    constructor; constructor.
+  - revert Hp.
+    destruct (nth_error vs j) as [u |] eqn:Hn; simpl; intros Hp; inv Hp.
+    eapply Forall_nth_error; eauto.
+  - discriminate.
 Qed.
 
 Lemma bstep_wf_res {Γ ρ e c r} :
@@ -1174,7 +1391,7 @@ Proof.
     assert (HwfFun : wf_val (Tag w' (Vfun f' ρ' xs' e))).
     { eapply wf_env_get; eauto. }
     inversion HwfFun as [w0 v0 Hwfv0]; subst; clear HwfFun.
-    inversion Hwfv0 as [f0 ρ0 xs0 e0 Γclo Hwfρclo HFVe | | ]; subst; clear Hwfv0.
+    inversion Hwfv0 as [f0 ρ0 xs0 e0 Γclo Hwfρclo HFVe | | | ]; subst; clear Hwfv0.
     assert (Hwfvs : Forall wf_val vs).
     { eapply (wf_env_get_list Hw); eauto. }
     eapply IHHb with (Γ := FromList xs' :|: (f' |: Γclo)).
@@ -1186,7 +1403,7 @@ Proof.
     assert (HwfFun : wf_val (Tag w' (Vfun f' ρ' xs' e))).
     { eapply wf_env_get; eauto. }
     inversion HwfFun as [w0 v0 Hwfv0]; subst; clear HwfFun.
-    inversion Hwfv0 as [f0 ρ0 xs0 e0 Γclo Hwfρclo HFVe | | ]; subst; clear Hwfv0.
+    inversion Hwfv0 as [f0 ρ0 xs0 e0 Γclo Hwfρclo HFVe | | | ]; subst; clear Hwfv0.
     assert (Hwfvs : Forall wf_val vs).
     { eapply (wf_env_get_list Hw); eauto. }
     assert (Hwfρ'' : wf_env (FromList xs' :|: (f' |: Γclo)) ρ'').
@@ -1201,6 +1418,9 @@ Proof.
     + eapply free_letapp_k_inv; eauto.
 
   - (* BStep_letapp_OOT *)
+    constructor.
+
+  - (* BStep_letapp_Err *)
     constructor.
 
   - (* BStep_constr *)
@@ -1222,6 +1442,15 @@ Proof.
   - (* BStep_case *)
     eapply IHHb; eauto.
     eapply free_case_e_inv; eauto.
+
+  - (* BStep_prim *)
+    eapply IHHb with (Γ := x |: Γ).
+    + eapply wf_env_set; [eauto |].
+      eapply wf_pstep; [eapply wf_env_get_list; eauto | eassumption].
+    + eapply free_prim_k_inv; eauto.
+
+  - (* BStep_prim_err *)
+    constructor.
 
   - (* BStepF_OOT *)
     constructor.
@@ -1294,6 +1523,12 @@ Inductive well_scoped (Γ : vars) : exp -> Prop :=
     well_scoped (x |: Γ) k ->
     well_scoped Γ (Eproj x l n y k)
 
+| Well_Scoped_prim :
+  forall {x li le p ys k},
+    (FromList ys \subset Γ) ->
+    well_scoped (x |: Γ) k ->
+    well_scoped Γ (Eprim x li le p ys k)
+
 | Well_Scoped_case_nil :
   forall {l x},
     (x \in Γ) ->
@@ -1306,7 +1541,7 @@ Inductive well_scoped (Γ : vars) : exp -> Prop :=
     well_scoped Γ (Ecase x l cl) ->
     well_scoped Γ (Ecase x l ((t, e) :: cl)).
 
-Hint Constructors well_scoped : core.
+#[local] Hint Constructors well_scoped : core.
 
 Lemma well_scoped_inv e Γ :
   well_scoped Γ e ->
@@ -1329,7 +1564,8 @@ Proof.
        | x w c xs e IHe
        | x w
        | x w cl c e IHe IHcl
-       | x w n v0 e IHe ]
+       | x w n v0 e IHe
+       | x wi we p ys e IHe ]
          using exp_ind';
     intros Γ Hfree; unfold Ensembles.Included, Ensembles.In in *.
   - constructor.
@@ -1356,9 +1592,12 @@ Proof.
   - constructor.
     + apply Hfree; constructor.
     + apply IHe; eapply free_proj_k_inv; eauto.
+  - constructor.
+    + eapply free_prim_ys_inv; eauto.
+    + apply IHe; eapply free_prim_k_inv; eauto.
 Qed.
 
-(* Structural Equivalence of Value and Environment *)
+(* Structural Equivalence of Value and Environment (Unused) *)
 Inductive val_eqv : wval -> wval -> Prop :=
 | Eqv_wval :
   forall v1 v2 w,
@@ -1382,6 +1621,10 @@ with val_eqv' : val -> val -> Prop :=
     val_eqv' (Vconstr c vs1) (Vconstr c vs2) ->
     val_eqv' (Vconstr c (v1 :: vs1)) (Vconstr c (v2 :: vs2))
 
+| Eqv_base :
+  forall n,
+    val_eqv' (Vbase n) (Vbase n)
+
 with env_eqv : vars -> env -> env -> Prop :=
 | Eqv_env :
   forall Γ ρ1 ρ2,
@@ -1393,9 +1636,9 @@ with env_eqv : vars -> env -> env -> Prop :=
           val_eqv v1 v2) ->
     env_eqv Γ ρ1 ρ2.
 
-Hint Constructors val_eqv' : core.
-Hint Constructors val_eqv : core.
-Hint Constructors env_eqv : core.
+#[local] Hint Constructors val_eqv' : core.
+#[local] Hint Constructors val_eqv : core.
+#[local] Hint Constructors env_eqv : core.
 
 Scheme val_eqv_mut := Induction for val_eqv Sort Prop
 with val_eqv'_mut := Induction for val_eqv' Sort Prop
@@ -1408,9 +1651,13 @@ Inductive res_eqv : res -> res -> Prop :=
 | Eqv_Res :
   forall {v1 v2},
     val_eqv v1 v2 ->
-    res_eqv (Res v1) (Res v2).
+    res_eqv (Res v1) (Res v2)
 
-Hint Constructors res_eqv : core.
+| Eqv_Err :
+  forall fl,
+    res_eqv (Err fl) (Err fl).
+
+#[local] Hint Constructors res_eqv : core.
 
 Lemma env_eqv_set {x v1 v2 Γ ρ1 ρ2}:
   val_eqv v1 v2 ->
@@ -1525,6 +1772,7 @@ Proof.
              match v1', v2' with
              | Vfun _ _ _ _, Vfun _ _ _ _ => True
              | Vconstr _ vs1, Vconstr _ vs2 => Forall2 val_eqv vs1 vs2
+             | Vbase _, Vbase _ => True
              | _, _ => False
              end)
     (P1 := fun _ _ _ _ => True);
@@ -1591,7 +1839,7 @@ Proof.
     intros H1 H2.
     inv H1.
     + (* Eqv_fun *)
-      inversion H2 as [Γb fb xsb eb ρb1 ρb2 HFVb Hsubb | |]; subst.
+      inversion H2 as [Γb fb xsb eb ρb1 ρb2 HFVb Hsubb | | |]; subst.
       eapply Eqv_fun with (Γ := Γ :&: Γb).
       * (* FV inclusion *)
         unfold Ensembles.Included, Ensembles.In in *.
@@ -1612,6 +1860,8 @@ Proof.
       inv H2. constructor.
       * eapply val_eqv_trans; eauto.
       * eapply val_eqv'_trans; eauto.
+    + (* Eqv_base *)
+      inv H2. constructor.
 
   - (* env_eqv_trans *)
     intros H1 H2.
@@ -1655,7 +1905,8 @@ Proof.
     intros H.
     inversion H as [Γ0 f0 xs0 e0 ρa ρb HFV Hρ
                    | c0
-                   | c0 va vb vsa vsb Hv Hvs]; subst; clear H.
+                   | c0 va vb vsa vsb Hv Hvs
+                   | n0]; subst; clear H.
     + (* Eqv_fun *)
       eapply Eqv_fun; [eassumption|].
       apply env_eqv_sym; assumption.
@@ -1665,6 +1916,8 @@ Proof.
       constructor.
       * apply val_eqv_sym; assumption.
       * apply val_eqv'_sym; assumption.
+    + (* Eqv_base *)
+      constructor.
   - (* env_eqv_sym *)
     intros H.
     inversion H as [Γ0 ρa ρb Hget]; subst; clear H.
@@ -1679,6 +1932,68 @@ Lemma res_eqv_sym r1 r2 :
 Proof.
   intros H. inv H; constructor.
   apply val_eqv_sym; assumption.
+Qed.
+
+(* Equivalent values have the same shape, so a primitive cannot tell them
+   apart. *)
+Lemma val_eqv_wshape {v1 v2} :
+  val_eqv v1 v2 ->
+  wshape v1 = wshape v2.
+Proof.
+  intros H.
+  induction H using val_eqv_mut with
+    (P0 := fun v1 v2 _ => shape v1 = shape v2)
+    (P1 := fun _ _ _ _ => True);
+    intros; simpl in *; auto.
+  congruence.
+Qed.
+
+Lemma val_eqv_wshape_Forall {vs1 vs2} :
+  Forall2 val_eqv vs1 vs2 ->
+  map wshape vs1 = map wshape vs2.
+Proof.
+  intros H.
+  induction H; simpl; auto.
+  f_equal; auto.
+  eapply val_eqv_wshape; eauto.
+Qed.
+
+Lemma pstep_eqv_inl {w p vs1 vs2 v1} :
+  Forall2 val_eqv vs1 vs2 ->
+  pstep w p vs1 = Some (inl v1) ->
+  exists v2,
+    pstep w p vs2 = Some (inl v2) /\
+      val_eqv v1 v2.
+Proof.
+  intros Hvs Hp.
+  unfold pstep in *.
+  rewrite <- (val_eqv_wshape_Forall Hvs).
+  revert Hp.
+  destruct (psem p (map wshape vs1)) as [n | j | fl]; simpl; intros Hp.
+  - inv Hp.
+    eexists; split; [reflexivity |].
+    constructor; constructor.
+  - revert Hp.
+    destruct (nth_error vs1 j) as [u1 |] eqn:Hn1; simpl; intros Hp; inv Hp.
+    destruct (Forall2_nth_error Hn1 Hvs) as [u2 [Hn2 Hu]].
+    exists u2; rewrite Hn2; split; [reflexivity | exact Hu].
+  - discriminate.
+Qed.
+
+Lemma pstep_eqv_inr {w p vs1 vs2 fl} :
+  Forall2 val_eqv vs1 vs2 ->
+  pstep w p vs1 = Some (inr fl) ->
+  pstep w p vs2 = Some (inr fl).
+Proof.
+  intros Hvs Hp.
+  unfold pstep in *.
+  rewrite <- (val_eqv_wshape_Forall Hvs).
+  revert Hp.
+  destruct (psem p (map wshape vs1)) as [n | j | f]; simpl; intros Hp.
+  - discriminate.
+  - revert Hp.
+    destruct (nth_error vs1 j) as [u1 |] eqn:Hn1; simpl; intros Hp; try discriminate.
+  - exact Hp.
 Qed.
 
 Lemma bstep_env_eqv_l {Γ ρ1 ρ2 e c r1}:
@@ -1726,7 +2041,7 @@ Proof.
     { apply HF. constructor. }
     rewrite H in Hgf1; inv Hgf1.
     inversion Hvf as [v1a v2a w0 Hvf']; subst; clear Hvf.
-    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | ]; subst; clear Hvf'.
+    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | | ]; subst; clear Hvf'.
     edestruct (env_eqv_get_lists Hρ xs) as [vs2 [Hgvs2 Hvs2]]; eauto.
     { eapply Included_trans; [|eassumption]. apply free_app_xs_subset. }
 
@@ -1748,7 +2063,7 @@ Proof.
     { apply HF. fcrush. }
     rewrite H in Hgf1; inv Hgf1.
     inversion Hvf as [v1a v2a w0 Hvf']; subst; clear Hvf.
-    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | ]; subst; clear Hvf'.
+    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | | ]; subst; clear Hvf'.
     edestruct (env_eqv_get_lists Hρ xs) as [vs2 [Hgvs2 Hvs2]]; eauto.
     { eapply Included_trans; [|eassumption]. apply free_letapp_xs_subset. }
 
@@ -1774,7 +2089,7 @@ Proof.
     { apply HF. fcrush.  }
     rewrite H in Hgf1; inv Hgf1.
     inversion Hvf as [v1a v2a w0 Hvf']; subst; clear Hvf.
-    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | ]; subst; clear Hvf'.
+    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | | ]; subst; clear Hvf'.
     edestruct (env_eqv_get_lists Hρ xs) as [vs2 [Hgvs2 Hvs2]]; eauto.
     { eapply Included_trans; [|eassumption]. apply free_letapp_xs_subset. }
 
@@ -1790,6 +2105,29 @@ Proof.
       eapply env_eqv_set; eauto.
     + inv Hs.
       exists OOT; split; auto.
+      econstructor; eauto.
+
+  - (* BStep_letapp_Err *)
+    edestruct (env_eqv_get Hρ f) as [vf1 [vf2 [Hgf1 [Hgf2 Hvf]]]].
+    { apply HF. fcrush.  }
+    rewrite H in Hgf1; inv Hgf1.
+    inversion Hvf as [v1a v2a w0 Hvf']; subst; clear Hvf.
+    inversion Hvf' as [Γclo fclo xsclo eclo ρclo1 ρclo2 HFVe Hρcloeq | | | ]; subst; clear Hvf'.
+    edestruct (env_eqv_get_lists Hρ xs) as [vs2 [Hgvs2 Hvs2]]; eauto.
+    { eapply Included_trans; [|eassumption]. apply free_letapp_xs_subset. }
+
+    assert (Hlen : length xs' = length vs2).
+    { erewrite <- (Forall2_length _ _ _ Hvs2); eauto.
+      rewrite <- (set_lists_length_eq _ _ _ _ H1); auto. }
+    destruct (set_lists_length3
+                (M.set f' (Tag w' (Vfun f' ρclo2 xs' e)) ρclo2)
+                _ _ Hlen) as [ρ2' Heqρ2'].
+
+    edestruct (IHHb _ HFVe ρ2') as [r2 [Hr2 Hs]].
+    + eapply env_eqv_set_lists; eauto.
+      eapply env_eqv_set; eauto.
+    + inv Hs.
+      exists (Err fl); split; auto.
       econstructor; eauto.
 
   - (* BStep_constr *)
@@ -1824,6 +2162,25 @@ Proof.
     destruct (IHHb _ HFe _ Hρ) as [r2 [Hr2 Hs]].
     exists r2; split; auto.
     eapply BStep_case; eauto.
+
+  - (* BStep_prim *)
+    edestruct (env_eqv_get_lists Hρ ys) as [vs2 [Hgvs2 Hvs2]]; eauto.
+    { eapply Included_trans; [|eassumption]. apply free_prim_ys_subset. }
+
+    destruct (pstep_eqv_inl Hvs2 H0) as [v2 [Hp2 Hv]].
+    assert (HFk : occurs_free k \subset (x |: Γ)) by (eapply free_prim_k_inv; eauto).
+    destruct (IHHb _ HFk (M.set x v2 ρ2)) as [r2 [Hr2 Hs]].
+    + eapply env_eqv_set; eauto.
+    + exists r2; split; auto.
+      econstructor; eauto.
+
+  - (* BStep_prim_err *)
+    edestruct (env_eqv_get_lists Hρ ys) as [vs2 [Hgvs2 Hvs2]]; eauto.
+    { eapply Included_trans; [|eassumption]. apply free_prim_ys_subset. }
+
+    exists (Err fl); split.
+    + eapply BStep_prim_err; [eassumption | eapply pstep_eqv_inr; eassumption].
+    + constructor.
 
   - (* BStepF_OOT *)
     exists OOT; split; auto.
@@ -1889,3 +2246,26 @@ Proof.
   - destruct (bstep_env_eqv_r H H0 H2) as [r1 [Hr1 Hs]].
     exists r1; split; auto.
 Qed.
+
+End Lang.
+
+(* Hints declared inside a section are local to it: re-declare them globally. *)
+Hint Constructors exp : core.
+Hint Constructors tag : core.
+Hint Constructors val : core.
+Hint Constructors res : core.
+Hint Constructors bstep : core.
+Hint Constructors bstep_fuel : core.
+Hint Constructors occurs_free : core.
+Hint Constructors has_label : core.
+Hint Constructors unique_label : core.
+Hint Constructors unique_label_case : core.
+Hint Constructors wf_val : core.
+Hint Constructors wf_val' : core.
+Hint Constructors wf_env : core.
+Hint Constructors wf_res : core.
+Hint Constructors well_scoped : core.
+Hint Constructors val_eqv' : core.
+Hint Constructors val_eqv : core.
+Hint Constructors env_eqv : core.
+Hint Constructors res_eqv : core.
