@@ -6,7 +6,7 @@ Import ListNotations.
 Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
-From Common Require Import Base Util.
+From Common Require Import Base Util Prim.
 From LambdaANF Require Import ANF.
 From SemAnnotate Require Import LabeledANF.
 

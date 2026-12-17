@@ -5,67 +5,13 @@ From CertiCoq.Libraries Require Import maps_util.
 Import ListNotations.
 Require Import Lia.
 
-From Common Require Import Base Util.
+From Common Require Import Base Util Prim.
 Export Base.
+Export Prim.
 
 (* Untyped λANF Parameterized by Primitives *)
 
-(* The language is parameterized by
-   - [PrimSig] : the types [prim] (operators), [pval] (base values) and
-                 [perr] (failure payloads, e.g. blame);
-   - [PrimSem] : the meaning of each operator, [psem].
-
-   Both are type classes so that the parameters are found by instance
-   resolution, not unification: inside a Section with
-     Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
-   a bare [exp], [val], [res] or [Eapp f xs] elaborates without annotations,
-   even when no argument mentions a [prim] (e.g. [occurs_free (Eapp f xs)]).
-   [exp] and [val] depend only on [Σ]; [bstep] also depends on [PS].
-
-   As a standard practice, primitives should only be first-order.
-
-   A primitive only sees the *shape* of its operands: a base value in full, a
-   constructor value's tag and arity, a closure's arity. It answers with a
-   fresh base value, one of its operands unchanged (identity-like primitives,
-   e.g. a monitor on success), or a failure. Because related values have the
-   same shape, every instance is automatically compatible with the logical
-   relation (see [pstep_V] in Refl.v), with no per-instance obligation.
-
-   No higher-order primitives. [psem] is a pure function on shapes: it can test
-   that an operand is a closure (and its arity), or return it unchanged, but it
-   cannot call it. Calling is a language form ([Eapp] / [Eletapp]), with its own
-   fuel accounting and its own compatibility proof. The shape restriction is
-   also forced by the logical relation: [V] relates closures only by their
-   behavior (and arity), so a primitive that inspected a closure's environment
-   or body would break [pstep_V]. Anything that must call a function (e.g. a
-   guard for a higher-order contract) is a special language form, not a
-   primitive. *)
-
-Inductive pshape (pval : Type) : Type :=
-| SBase : pval -> pshape pval
-| SConstr : ctor_tag -> nat -> pshape pval
-| SFun : nat -> pshape pval.
-
-Arguments SBase {pval} _.
-Arguments SConstr {pval} _ _.
-Arguments SFun {pval} _.
-
-Inductive pout (pval perr : Type) : Type :=
-| PBase : pval -> pout pval perr     (* a fresh base value *)
-| PArg : nat -> pout pval perr         (* the j-th operand, unchanged *)
-| PErr : perr -> pout pval perr.   (* failure *)
-
-Arguments PBase {pval perr} _.
-Arguments PArg {pval perr} _.
-Arguments PErr {pval perr} _.
-
-Class PrimSig :=
-  { prim : Type;
-    pval : Type;
-    perr : Type }.
-
-Class PrimSem `{Σ : PrimSig} :=
-  { psem : prim -> list (pshape pval) -> pout pval perr }.
+(* [PrimSig] and [PrimSem] are in Common/Prim.v; see the design notes there. *)
 
 Section Lang.
 

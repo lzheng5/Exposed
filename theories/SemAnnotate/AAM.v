@@ -11,6 +11,10 @@ From SemAnnotate Require Import LabeledANF CFABase CFAProp.
 
 (* AAM with Store Widening *)
 
+Section AAM.
+
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
+
 (* --------------------------------------------------------------- *)
 (* The knobs of the abstract machine                                 *)
 (* --------------------------------------------------------------- *)

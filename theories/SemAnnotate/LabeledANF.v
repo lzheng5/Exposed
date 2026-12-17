@@ -6,14 +6,14 @@ Import ListNotations.
 Require Import Lia.
 From Hammer Require Import Hammer Tactics Reflect.
 
-From Common Require Import Base Util.
-From LambdaANF Require Import ANF.
+From Common Require Import Base Util Prim.
 Export Base.
+Export Prim.
 
 (* Untyped λANF with labels instead of web constraints *)
 
 (* Like LambdaANF/ANF.v, the language is parameterized by primitives, using the
-   same [PrimSig] / [PrimSem] type classes (imported from ANF.v; see the header
+   same [PrimSig] / [PrimSem] type classes (defined in Common/Prim.v; see the header
    there for the design decisions: first-order primitives only, primitives see
    only the shape of their operands). Inside [Section Lang] the parameters are
    found by instance resolution, so no explicit specialization is needed.

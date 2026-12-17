@@ -1,6 +1,7 @@
 -Q theories/Common Common
 theories/Common/Util.v
 theories/Common/Base.v
+theories/Common/Prim.v
 theories/Common/RelComp.v
 
 -Q theories/LambdaANF LambdaANF
