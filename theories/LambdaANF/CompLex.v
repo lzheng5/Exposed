@@ -15,6 +15,12 @@ From LambdaANF Require Import ANF ValInd Util Tactics ReflLex.
 (* Behavioral Refinement *)
 (* Linking Preservation *)
 
+Section CompLex.
+
+  (* Parameters are found by instance resolution; see the comment on [PrimSig]
+   in ANF.v. *)
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
+
 Section Comp.
 
   Definition Top_n := Comp related_top.
@@ -51,6 +57,7 @@ Section Comp.
       + specialize (H 0); contradiction.
       + econstructor; eauto.
         eapply IHComp; eauto.
+      + prog.
   Qed.
 
   Lemma R_n_Res_inv n v1 r2 :
@@ -201,6 +208,7 @@ Section Refinement.
     | Vconstr c1 vs1, Vconstr c2 vs2 =>
         c1 = c2 /\ Forall2_aux vs1 vs2
     | Vfun _ _ _ _, Vfun _ _ _ _ => True
+    | Vbase p1, Vbase p2 => p1 = p2
     | _, _ => False
     end.
 
@@ -209,6 +217,7 @@ Section Refinement.
     | Vconstr c1 vs1, Vconstr c2 vs2 =>
         c1 = c2 /\ Forall2 val_ref' vs1 vs2
     | Vfun _ _ _ _, Vfun _ _ _ _ => True
+    | Vbase p1, Vbase p2 => p1 = p2
     | _, _ => False
     end.
 
@@ -257,6 +266,7 @@ Section Refinement.
     constructor.
     rewrite val_ref_eq; auto.
     eapply IHForall.
+
   Qed.
 
   Lemma val_ref_trans :
@@ -274,6 +284,7 @@ Section Refinement.
     rewrite val_ref_eq in *.
     eapply H2; eauto.
     eapply IHvs; eauto.
+    fcrush.
   Qed.
 
   Lemma V_val_ref {i v1 v2} :
@@ -496,35 +507,53 @@ Section Linking.
     inv H3.
     - fcrush.
     - inv H4.
-      edestruct (HG f) as [v1 [v2 ?]]; eauto; prog.
-      edestruct (G_top_get_list H1 xs) as [vs1 [vs2 ?]]; prog.
-      eapply free_letapp_xs_subset.
-      destruct (set_lists_length3 (M.set v0 (Vfun v0 t l e0) t) l vs2) as [ρ4 ?].
-      {
-        rewrite <- (Forall2_length _ _ _ H10).
-        rewrite <- (set_lists_length_eq _ _ _ _ H12); auto.
-      }
-      unfold E, E' in *.
-      destruct i; prog.
-      edestruct (H5 i vs1 vs2 ρ'' ρ4) with (j1 := c0) as [j2 [r2 ?]]; eauto.
-      + eapply V_mono_Forall; eauto; lia.
-      + lia.
-      + prog.
-        destruct r2; try contradiction.
-        edestruct (H0 (i - c0) (M.set x v ρ1) (M.set x v1 ρ2)) with (j1 := c') as [j3 [r3 ?]]; eauto.
-        * eapply G_top_subset with (Γ1 := x |: (occurs_free (Eletapp x f xs k))); eauto; prog.
-          eapply G_top_set; eauto; prog.
-          eapply G_top_mono; eauto; lia.
-          eapply free_letapp_k_subset.
+      + edestruct (HG f) as [v1 [v2 ?]]; eauto; prog.
+        edestruct (G_top_get_list H1 xs) as [vs1 [vs2 ?]]; prog.
+        eapply free_letapp_xs_subset.
+        destruct (set_lists_length3 (M.set v0 (Vfun v0 t l e0) t) l vs2) as [ρ4 ?].
+        {
+          rewrite <- (Forall2_length _ _ _ H10).
+          rewrite <- (set_lists_length_eq _ _ _ _ H12); auto.
+        }
+        unfold E, E' in *.
+        destruct i; prog.
+        edestruct (H5 i vs1 vs2 ρ'' ρ4) with (j1 := c0) as [j2 [r2 ?]]; eauto.
+        * eapply V_mono_Forall; eauto; lia.
         * lia.
-        * inv H16.
-          destruct r1; destruct r3; try contradiction.
-          fcrush.
-          exists (S (j2 + j3)), (Res v3).
-          split.
-          fcrush.
-          eapply V_mono; eauto; prog.
+        * prog.
+          destruct r2; try contradiction.
+          edestruct (H0 (i - c0) (M.set x v ρ1) (M.set x v1 ρ2)) with (j1 := c') as [j3 [r3 ?]]; eauto.
+          -- eapply G_top_subset with (Γ1 := x |: (occurs_free (Eletapp x f xs k))); eauto; prog.
+             eapply G_top_set; eauto; prog.
+             eapply G_top_mono; eauto; lia.
+             eapply free_letapp_k_subset.
+          -- lia.
+          -- inv H16.
+             destruct r1; destruct r3; try contradiction.
+             fcrush.
+             exists (S (j2 + j3)), (Res v3).
+             split.
+             fcrush.
+             eapply V_mono; eauto; prog.
+             subst.
+             exists (S (j2 + j3)), (Err p0); split; eauto.
       + fcrush.
+      + edestruct (HG f) as [v1 [v2 ?]]; eauto; prog.
+        edestruct (G_top_get_list H1 xs) as [vs1 [vs2 ?]]; prog.
+        eapply free_letapp_xs_subset.
+        destruct (set_lists_length3 (M.set v (Vfun v t l e0) t) l vs2) as [ρ4 ?].
+        {
+          rewrite <- (Forall2_length _ _ _ H9).
+          rewrite <- (set_lists_length_eq _ _ _ _ H12); auto.
+        }
+        unfold E, E' in *.
+        destruct i; prog.
+        edestruct (H5 i vs1 vs2 ρ'' ρ4) with (j1 := c) as [j2 [r2 ?]]; eauto.
+        * eapply V_mono_Forall; eauto; lia.
+        * lia.
+        * prog.
+          destruct r2; try contradiction; subst.
+          exists (S j2), (Err p); split; eauto.
   Qed.
 
   (* Linking Preservation for [related_top] *)
@@ -578,3 +607,5 @@ Section Linking.
   Qed.
 
 End Linking.
+
+End CompLex.

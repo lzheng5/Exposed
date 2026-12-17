@@ -22,8 +22,15 @@ From LambdaANF Require Import ANF Refl ReflLex.
    Therefore, we have found in general the simplier Refl.V style (with direct induction with the step index) is a lot easier to work with than the lexicographic induction, ReflLex.v.
    They are especially easier when it comes to 1. functorization and 2. designing extra layering of logical relations. *)
 
+(* Modules cannot be declared inside a section, so the aliases stay outside. *)
 Module R0 := Refl.
 Module R1 := ReflLex.
+
+Section ReflRelate.
+
+(* Parameters are found by instance resolution; see the comment on [PrimSig]
+   in ANF.v. *)
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
 
 Proposition V_relate_fixed :
   forall i v1 v2,
@@ -41,8 +48,8 @@ Proof.
 
   (* ================= FORWARD :  R0.V i v1 v2 -> R1.V i v1 v2 ============== *)
   - intro H0.
-    destruct v1 as [f1 rho1 xs1 e1 | t1 vs1];
-      destruct v2 as [f2 rho2 xs2 e2 | t2 vs2];
+    destruct v1 as [f1 rho1 xs1 e1 | t1 vs1 | n1];
+      destruct v2 as [f2 rho2 xs2 e2 | t2 vs2 | n2];
       try (now (destruct i; simpl in H0; contradiction)).
 
     + (* Vfun / Vfun : CLOSES, thanks to the mutual IH. *)
@@ -68,7 +75,7 @@ Proof.
         destruct (Hcl j1 r1 Hj1 Hstep) as [j2 [r2 [Hstep2 HRr]]].
         exists j2, r2. split; [ exact Hstep2 | ].
         unfold Refl.R' in HRr. unfold ReflLex.R'.
-        destruct r1 as [ | u1 ]; destruct r2 as [ | u2 ]; try contradiction; auto.
+        destruct r1 as [ | u1 | p1 ]; destruct r2 as [ | u2 | p2 ]; try contradiction; auto.
         apply (proj1 (IHi (j - j1) ltac:(lia) u1 u2)); exact HRr.
 
     + (* Vconstr / Vconstr : THE WALL. *)
@@ -86,10 +93,16 @@ Proof.
         (* Show. *)
         admit.
 
+    + (* Vbase / Vbase : base values are related iff equal, at every index
+         and in both relations. *)
+      assert (Hn : n1 = n2) by (destruct i; simpl in H0; exact H0).
+      subst n2.
+      rewrite R1.V_eq; simpl. reflexivity.
+
   (* ================= BACKWARD :  R1.V i v1 v2 -> R0.V i v1 v2 ============= *)
   - intro H1.
-    destruct v1 as [f1 rho1 xs1 e1 | t1 vs1];
-      destruct v2 as [f2 rho2 xs2 e2 | t2 vs2];
+    destruct v1 as [f1 rho1 xs1 e1 | t1 vs1 | n1];
+      destruct v2 as [f2 rho2 xs2 e2 | t2 vs2 | n2];
       try (now (rewrite R1.V_eq in H1; simpl in H1; contradiction)).
 
     + (* Vfun / Vfun : CLOSES, thanks to the mutual IH. *)
@@ -114,7 +127,7 @@ Proof.
         destruct (Hcl j1 r1 Hj1 Hstep) as [j2 [r2 [Hstep2 HRr]]].
         exists j2, r2. split; [ exact Hstep2 | ].
         unfold ReflLex.R' in HRr. unfold Refl.R'.
-        destruct r1 as [ | u1 ]; destruct r2 as [ | u2 ]; try contradiction; auto.
+        destruct r1 as [ | u1 | p1 ]; destruct r2 as [ | u2 | p2 ]; try contradiction; auto.
         apply (proj2 (IHi (j - j1) ltac:(lia) u1 u2)); exact HRr.
 
     + (* Vconstr / Vconstr : CLOSES (R1 is stronger, so it implies R0). *)
@@ -127,6 +140,10 @@ Proof.
         -- constructor; [ | exact IH ].
            apply (proj2 (IHi i0 ltac:(lia) x y)).
            eapply ReflLex.V_mono; [ exact Hxy | lia ].
+
+    + (* Vbase / Vbase *)
+      rewrite R1.V_eq in H1; simpl in H1. subst n2.
+      destruct i; simpl; reflexivity.
 Abort.
 
 (* It looks like the issue has to do with the *fixed* step index. *)
@@ -156,19 +173,27 @@ Proof.
   intros v1 v2. revert v2.
   induction v1 using val_ind'; intros v2 Hyp.
 
+  4:{ (* v1 = Vbase n : base values are related iff equal. *)
+      pose proof (Hyp 0) as H0.
+      destruct v2 as [f2 r2 xs2 e2 | t2 l2 | n2]; simpl in H0;
+        try contradiction.
+      subst.
+      rewrite R1.V_eq. simpl. reflexivity. }
+
   - (* v1 = Vconstr t []  ------------------------------------------- *)
     pose proof (Hyp 0) as H0.
-    destruct v2 as [f2 r2 xs2 e2 | t2 l2].
+    destruct v2 as [f2 r2 xs2 e2 | t2 l2 | n2].
     + simpl in H0; contradiction.
     + simpl in H0. destruct H0 as [Ht Hlen]; subst.
       destruct l2; simpl in Hlen; try discriminate.
       rewrite R1.V_eq. simpl. split.
       * reflexivity.
       * constructor.
+    + simpl in H0; contradiction.
 
   - (* v1 = Vconstr t (v1 :: l)  ------------------------------------ *)
     pose proof (Hyp 0) as H0.
-    destruct v2 as [f2 r2 xs2 e2 | t2 l2].
+    destruct v2 as [f2 r2 xs2 e2 | t2 l2 | n2].
     + simpl in H0; contradiction.
     + simpl in H0. destruct H0 as [Ht Hlen]; subst.
       destruct l2 as [ | b l2]; simpl in Hlen; try discriminate.
@@ -190,10 +215,12 @@ Proof.
         pose proof (IHv0 (Vconstr t2 l2) Htl) as HR1tl.
         rewrite R1.V_eq in HR1tl. simpl in HR1tl.
         destruct HR1tl as [_ HF]. exact HF.
+    + simpl in H0; contradiction.
 
   - (* v1 = Vfun f1 r1 xs1 e1  -------------------------------------- *)
     pose proof (Hyp 0) as H0.
-    destruct v2 as [f2 r2 xs2 e2 | t2 l2].
+    destruct v2 as [f2 r2 xs2 e2 | t2 l2 | n2].
+    2:{ simpl in H0; contradiction. }
     2:{ simpl in H0; contradiction. }
     simpl in H0. destruct H0 as [Hlen _].
     rewrite R1.V_eq. simpl. split; [ exact Hlen | ].
@@ -220,8 +247,8 @@ Proof.
   intro j.
   induction j as [j IHj] using lt_wf_rec.
   intros a b H1.
-  destruct a as [f1 rho1 xs1 e1 | t1 vs1];
-    destruct b as [f2 rho2 xs2 e2 | t2 vs2];
+  destruct a as [f1 rho1 xs1 e1 | t1 vs1 | n1];
+    destruct b as [f2 rho2 xs2 e2 | t2 vs2 | n2];
     try (now (rewrite R1.V_eq in H1; simpl in H1; contradiction)).
   - (* Vfun / Vfun : the wall. *)
     destruct j as [ | j0 ].
@@ -248,6 +275,9 @@ Proof.
       * constructor; [ | exact IH ].
         apply IHj; [ lia | ].
         eapply ReflLex.V_mono; [ exact Hxy | lia ].
+  - (* Vbase / Vbase *)
+    rewrite R1.V_eq in H1; simpl in H1. subst n2.
+    destruct j; simpl; reflexivity.
 Abort.
 
 (* ==========================================================================
@@ -429,3 +459,5 @@ Qed.
 Proposition not_V1_stronger_V0 :
   exists i v1 v2, R1.V i v1 v2 /\ ~ R0.V i v1 v2.
 Abort.
+
+End ReflRelate.

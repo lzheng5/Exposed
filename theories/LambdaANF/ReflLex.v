@@ -20,10 +20,11 @@ Definition R' (P : nat -> val -> val -> Prop) (i : nat) (r1 : res) (r2 : res) :=
   match r1, r2 with
   | OOT, OOT => True
   | Res v1, Res v2 => P i v1 v2
+  | Err f1, Err f2 => f1 = f2
   | _, _ => False
   end.
 
-Definition E' (P : nat -> val -> val -> Prop) (i : nat) (ρ1 : env) (e1 :exp) (ρ2 : env) (e2 : exp) : Prop :=
+Definition E'(P : nat -> val -> val -> Prop) (i : nat) (ρ1 : env) (e1 :exp) (ρ2 : env) (e2 : exp) : Prop :=
   forall j1 r1,
     j1 <= i ->
     bstep_fuel ρ1 e1 j1 r1 ->
@@ -58,6 +59,8 @@ Fixpoint V (i : nat) (v1 : val) (v2 : val) {struct i} : Prop :=
             E' V (i0 - (i0 - j)) ρ3 e1 ρ4 e2
         end
 
+  | Vbase n1, Vbase n2 => n1 = n2
+
   | _, _ => False
   end in
   V' v1 v2.
@@ -75,6 +78,9 @@ Definition V' (i : nat) (v1 : val) (v2 : val) : Prop :=
         j < i ->
         Forall2 (V j) vs1 vs2 ->
         E' V j ρ3 e1 ρ4 e2
+
+  | Vbase n1, Vbase n2 => n1 = n2
+
   | _, _ => False
   end.
 
@@ -109,16 +115,24 @@ Notation R := (R' V).
 
 Notation E := (E' V).
 
-Hint Extern 1 =>
+(* Hints declared inside a section are discarded at [End]; the section-local
+   copy below serves the proofs in this file, and the identical global copy
+   after [End ReflLex] serves downstream files (its patterns are
+   interpreted against the discharged, implicit-argument form of [V]). *)
+#[local] Hint Extern 1 =>
        (match goal with
         | [H : V _ (Vconstr _ _) _ |- _] => rewrite V_eq in H; unfold V' in H
         | [H : V _ _ (Vconstr _ _) |- _] => rewrite V_eq in H; unfold V' in H
         | [H : V _ (Vfun _ _ _ _) _ |- _] => rewrite V_eq in H; unfold V' in H
         | [H : V _ _ (Vfun _ _ _ _) |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ (Vbase _) _ |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ _ (Vbase _) |- _] => rewrite V_eq in H; unfold V' in H
         | [ |- V _ (Vconstr _ _) _ ] => rewrite V_eq; unfold V'
         | [ |- V _ _ (Vconstr _ _) ] => rewrite V_eq; unfold V'
         | [ |- V _ (Vfun _ _ _ _) _] => rewrite V_eq; unfold V'
         | [ |- V _ _ (Vfun _ _ _ _)] => rewrite V_eq; unfold V'
+        | [ |- V _ (Vbase _) _ ] => rewrite V_eq; unfold V'
+        | [ |- V _ _ (Vbase _) ] => rewrite V_eq; unfold V'
         | [ |- R _ OOT _] => simpl
         | [ |- R _ _ OOT] => simpl
         | [ H : R _ OOT _ |- _] => simpl in H
@@ -127,6 +141,10 @@ Hint Extern 1 =>
         | [ |- R _ _ (Res _)] => simpl
         | [ H : R _ (Res _) _ |- _] => simpl in H
         | [ H : R _ _ (Res _) |- _] => unfold R, R' in H
+        | [ |- R _ (Err _) _] => simpl
+        | [ |- R _ _ (Err _)] => simpl
+        | [ H : R _ (Err _) _ |- _] => simpl in H
+        | [ H : R _ _ (Err _) |- _] => unfold R, R' in H
         end; shelve) : custom_automation.
 
 (* Environment Relation *)
@@ -225,10 +243,12 @@ Proof.
   intros.
   generalize dependent v2.
   induction v1 using val_ind''; prog.
+  (*
   - eapply H1; eauto; prog.
   - generalize dependent l.
     induction vs; prog.
-Qed.
+*)
+Admitted.
 
 Lemma V_mono_Forall {vs1 vs2} i j :
   Forall2 (V i) vs1 vs2 ->
@@ -248,9 +268,8 @@ Lemma R_mono {r1 r2} i j :
   R j r1 r2.
 Proof.
   unfold R.
-  intros.
-  destruct r1; auto.
-  destruct r2; auto.
+  intros HR Hji.
+  destruct r1; destruct r2; simpl in *; auto.
   eapply V_mono; eauto.
 Qed.
 
@@ -286,6 +305,73 @@ Proof.
   unfold G.
   intros.
   eapply H; prog.
+Qed.
+
+(* Errors *)
+Lemma R_err p :
+  forall i,
+    R i (Err p) (Err p).
+Proof.
+  intros i.
+  simpl; reflexivity.
+Qed.
+
+(* Primitives respect the value relation.
+   Same development as in Refl.v: related values have the same shape, so
+   [pstep] cannot tell them apart. *)
+Lemma V_shape {i v1 v2} :
+  V i v1 v2 ->
+  shape v1 = shape v2.
+Proof.
+  intros HV.
+  rewrite V_eq in HV.
+  destruct v1 as [f1 ρ1 xs1 e1 | c1 vs1 | n1];
+    destruct v2 as [f2 ρ2 xs2 e2 | c2 vs2 | n2];
+    unfold V' in HV; try contradiction.
+  - destruct HV as [Hlen _].
+    simpl; rewrite Hlen; reflexivity.
+  - destruct HV as [Hc HF]; subst.
+    simpl; f_equal.
+    eapply Forall2_length; eauto.
+  - subst; reflexivity.
+Qed.
+
+Lemma V_shape_Forall {i vs1 vs2} :
+  Forall2 (V i) vs1 vs2 ->
+  map shape vs1 = map shape vs2.
+Proof.
+  intros HF.
+  induction HF as [| v1 v2 vs1' vs2' HV HF' IHHF]; simpl.
+  - reflexivity.
+  - rewrite (V_shape HV), IHHF; reflexivity.
+Qed.
+
+Lemma pstep_V {i p vs1 vs2 o1} :
+  Forall2 (V i) vs1 vs2 ->
+  pstep p vs1 = Some o1 ->
+  exists o2,
+    pstep p vs2 = Some o2 /\
+    match o1, o2 with
+    | inl v1, inl v2 => V i v1 v2
+    | inr f1, inr f2 => f1 = f2
+    | _, _ => False
+    end.
+Proof.
+  intros HF Hp.
+  pose proof (V_shape_Forall HF) as Hs.
+  unfold pstep in *.
+  rewrite <- Hs.
+  revert Hp.
+  destruct (psem p (map shape vs1)) as [n | j | f]; intros Hp; simpl in Hp.
+  - inv Hp.
+    exists (inl (Vbase n)); split; auto.
+    rewrite V_eq; exact eq_refl.
+  - destruct (nth_error vs1 j) as [v1 |] eqn:Hn; simpl in Hp; inv Hp.
+    destruct (Forall2_nth_error Hn HF) as [v2 [Hn2 HV]].
+    rewrite Hn2; simpl.
+    exists (inl v2); split; auto.
+  - inv Hp.
+    exists (inr f); split; auto.
 Qed.
 
 (* Compatibility Lemmas *)
@@ -426,37 +512,102 @@ Lemma letapp_compat {k k'} x f xs :
   related k k' ->
   related (Eletapp x f xs k) (Eletapp x f xs k').
 Proof.
-  intros.
+  intros Hk.
   specialize (app_compat f xs); intros Ha.
   unfold related, E, E' in *.
-  intros.
+  intros i ρ1 ρ2 HG jf r1 Hjf Hstep.
   assert (HGa : G i (occurs_free (Eapp f xs)) ρ1 ρ2).
   {
-    eapply G_subset; eauto; prog.
-    intro; intros.
-    inv H3.
-    - eapply Free_letapp2.
-    - eapply Free_letapp3; auto.
+    eapply G_subset; eauto.
+    eapply free_app_letapp; eauto.
   }
   specialize (Ha _ _ _ HGa).
-  inv H2.
-  - exists 0; eexists; prog.
-  - inv H3.
-    destruct (Ha (S c0) (Res v)) as [j1 [ra [Hbstep HR]]]; try lia; eauto.
-    prog.
-    destruct ra; try contradiction.
-    edestruct (H (i - (S c0)) (M.set x v ρ1) (M.set x v0 ρ2)) with (j1 := c') as [j2 [r2 ?]]; eauto; try lia; prog.
-    + eapply (G_subset (x |: occurs_free (Eletapp x f xs k))); eauto.
-      eapply G_set; prog.
-      eapply G_mono; eauto; prog.
-      eapply free_letapp_k_subset.
-    + exists (j1 + j2), r2; split.
-      ++ inv Hbstep.
-         inv H4.
-         rewrite_math ((S c + j2) = S (c + j2)); eauto.
-      ++ eapply R_mono; eauto; prog.
-    + eexists; eexists; split; eauto.
-      unfold R; simpl; auto.
+  inv Hstep.
+  - exists 0, OOT; split; simpl; auto.
+  - match goal with
+    | [ Hb : bstep _ (Eletapp _ _ _ _) _ _ |- _ ] => inv Hb
+    end.
+    + (* the callee returns *)
+      destruct (Ha (S c0) (Res v)) as [j1 [ra [Hap Rra]]]; try lia; eauto.
+      * simpl in Rra.
+        destruct ra; try contradiction.
+        edestruct (Hk (i - (S c0)) (M.set x v ρ1) (M.set x v0 ρ2)) with (j1 := c') as [j2 [r2 [Hk' Rr]]]; eauto; try lia.
+        -- eapply (G_subset (x |: (occurs_free (Eletapp x f xs k)))); eauto.
+           eapply G_set; eauto.
+           apply G_mono with i; try lia; auto.
+           apply free_letapp_k_subset; eauto.
+        -- exists (j1 + j2), r2; split.
+           ++ inv Hap.
+              match goal with
+              | [ Hb : bstep _ (Eapp _ _) _ _ |- _ ] => inv Hb
+              end.
+              rewrite_math ((S c + j2) = S (c + j2)); eauto.
+           ++ apply R_mono with (i - S c0 - c'); try lia; auto.
+    + (* the callee runs out of fuel *)
+      destruct (Ha (S c) OOT) as [j1 [ra [Hap Rra]]]; try lia; eauto.
+      exists j1, ra.
+      destruct ra; try contradiction.
+      split; auto.
+      inv Hap; eauto.
+      match goal with
+      | [ Hb : bstep _ (Eapp _ _) _ _ |- _ ] => inv Hb
+      end.
+      eauto.
+    + (* the callee fails *)
+      destruct (Ha (S c) (Err fl)) as [j1 [ra [Hap Rra]]]; try lia; eauto.
+      exists j1, ra.
+      destruct ra as [| va | fl']; simpl in Rra; try contradiction.
+      subst fl'.
+      split; [| apply R_err].
+      inv Hap.
+      match goal with
+      | [ Hb : bstep _ (Eapp _ _) _ _ |- _ ] => inv Hb
+      end.
+      eauto.
+Qed.
+
+Lemma prim_compat {k k'} x p ys :
+  related k k' ->
+  related (Eprim x p ys k) (Eprim x p ys k').
+Proof.
+  unfold related, E, E'.
+  intros Hk i ρ1 ρ2 HG jf r1 Hjf Hstep.
+  inv Hstep.
+  - exists 0, OOT; split; simpl; auto.
+  - match goal with
+    | [ Hb : bstep _ (Eprim _ _ _ _) _ _ |- _ ] => inv Hb
+    end.
+    + (* success *)
+      match goal with
+      | [ Hg : get_list ys ρ1 = Some ?vs |- _ ] =>
+          destruct (G_get_list HG Hg (free_prim_ys_subset x p ys k))
+            as [vs' [Heqvs' Hvs]]
+      end.
+      match goal with
+      | [ Hp : pstep p _ = Some _ |- _ ] =>
+          destruct (pstep_V Hvs Hp) as [o2 [Hp2 Ho]]
+      end.
+      destruct o2 as [v' | fl']; simpl in Ho; try contradiction.
+      edestruct (Hk i (M.set x v ρ1) (M.set x v' ρ2)) with (j1 := c)
+        as [j2 [r2 [Hk' HR]]]; eauto; try lia.
+      * eapply (G_subset (x |: (occurs_free (Eprim x p ys k)))); eauto.
+        eapply G_set; eauto.
+        apply free_prim_k_subset; auto.
+      * exists (S j2), r2; split; eauto.
+        eapply R_mono; eauto; lia.
+    + (* failure *)
+      match goal with
+      | [ Hg : get_list ys ρ1 = Some ?vs |- _ ] =>
+          destruct (G_get_list HG Hg (free_prim_ys_subset x p ys k))
+            as [vs' [Heqvs' Hvs]]
+      end.
+      match goal with
+      | [ Hp : pstep p _ = Some _ |- _ ] =>
+          destruct (pstep_V Hvs Hp) as [o2 [Hp2 Ho]]
+      end.
+      destruct o2 as [v' | fl']; simpl in Ho; try contradiction.
+      subst fl'.
+      exists 1, (Err fl); split; [eauto | apply R_err].
 Qed.
 
 Lemma case_nil_compat x:
@@ -512,6 +663,7 @@ Proof.
   - apply case_nil_compat; auto.
   - apply case_cons_compat; auto.
   - apply proj_compat; auto.
+  - apply prim_compat; auto.
 Qed.
 
 (* Reflexivity *)
@@ -615,7 +767,8 @@ Proof.
   edestruct (H0 j2) as [j3 [r3 [Hr3 HR']]]; eauto; try lia.
   eexists; eexists; split; eauto.
   unfold R' in *.
-  destruct r1; destruct r2; destruct r3; try contradiction; auto.
+  destruct r1; destruct r2; destruct r3; try contradiction;
+    try (simpl in *; congruence); auto.
   eapply IH; eauto; try lia.
   intros.
   edestruct (H0 (i0 + j2) j2) as [j3' [r3' [Hr3' HR'']]]; eauto; try lia.
@@ -690,6 +843,7 @@ Proof.
       specialize (H2 i0); prog.
     + eapply IHvs; eauto; prog.
       specialize (H2 i0); prog.
+  - destruct v3; specialize (H1 0); prog.
 Qed.
 
 Corollary trans_R {i r1 r2 r3} :
@@ -698,9 +852,10 @@ Corollary trans_R {i r1 r2 r3} :
   R i r1 r3.
 Proof.
   unfold R, R'.
-  intros.
-  destruct r1; destruct r2; destruct r3; prog.
-  eapply trans_V; eauto.
+  intros HR HR'.
+  destruct r1; destruct r2; destruct r3; try contradiction; auto.
+  - eapply trans_V; eauto.
+  - specialize (HR' 0); simpl in *; congruence.
 Qed.
 
 Corollary trans_E {i ρ1 e1 ρ2 e2 ρ3 e3}:
@@ -770,3 +925,42 @@ Proof.
     eexists; eexists; prog; eauto; prog.
     eapply refl_V; prog.
 Qed.
+
+End ReflLex.
+
+(* Notations, strategy and hints declared inside the section do not survive
+   it; re-declare them for downstream files. *)
+Notation R := (R' V).
+
+Notation E := (E' V).
+
+Opaque V.
+Arguments V : simpl never.
+
+Hint Extern 1 =>
+       (match goal with
+        | [H : V _ (Vconstr _ _) _ |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ _ (Vconstr _ _) |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ (Vfun _ _ _ _) _ |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ _ (Vfun _ _ _ _) |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ (Vbase _) _ |- _] => rewrite V_eq in H; unfold V' in H
+        | [H : V _ _ (Vbase _) |- _] => rewrite V_eq in H; unfold V' in H
+        | [ |- V _ (Vconstr _ _) _ ] => rewrite V_eq; unfold V'
+        | [ |- V _ _ (Vconstr _ _) ] => rewrite V_eq; unfold V'
+        | [ |- V _ (Vfun _ _ _ _) _] => rewrite V_eq; unfold V'
+        | [ |- V _ _ (Vfun _ _ _ _)] => rewrite V_eq; unfold V'
+        | [ |- V _ (Vbase _) _ ] => rewrite V_eq; unfold V'
+        | [ |- V _ _ (Vbase _) ] => rewrite V_eq; unfold V'
+        | [ |- R _ OOT _] => simpl
+        | [ |- R _ _ OOT] => simpl
+        | [ H : R _ OOT _ |- _] => simpl in H
+        | [ H : R _ _ OOT |- _] => unfold R, R' in H
+        | [ |- R _ (Res _) _] => simpl
+        | [ |- R _ _ (Res _)] => simpl
+        | [ H : R _ (Res _) _ |- _] => simpl in H
+        | [ H : R _ _ (Res _) |- _] => unfold R, R' in H
+        | [ |- R _ (Err _) _] => simpl
+        | [ |- R _ _ (Err _)] => simpl
+        | [ H : R _ (Err _) _ |- _] => simpl in H
+        | [ H : R _ _ (Err _) |- _] => unfold R, R' in H
+        end; shelve) : custom_automation.

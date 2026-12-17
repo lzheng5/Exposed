@@ -40,12 +40,6 @@ End ValInduct.
 
 Combined Scheme val_ind'' from val_ind_inner.
 
-Hint Extern 1 =>
-       (match goal with
-        | [H : match ?v with | Vfun _ _ _ _ => _ | Vconstr _ _ => _ | Vbase _ => False end |- _] => destruct v
-        | [H : match ?v with | Vfun _ _ _ _ => False | Vconstr _ _ => _ | Vbase _ => _ end |- _] => destruct v
-        end; shelve) : custom_automation.
-
 Hint Constructors val : core.
 
 Section ValInduct'.
@@ -91,3 +85,13 @@ End ValInduct'.
 Combined Scheme val_ind''' from val_ind_inner''.
 
 End ValInd.
+
+(* Declared after [End ValInd]: hints inside a section are dropped at [End]
+   (the default locality there is local), and this one must be visible to
+   [prog] in downstream files. Placed outside so that the patterns are
+   interpreted against the discharged form of [val] / [Vfun] / ... *)
+Hint Extern 1 =>
+       (match goal with
+        | [H : match ?v with | Vfun _ _ _ _ => _ | Vconstr _ _ => _ | Vbase _ => False end |- _] => destruct v
+        | [H : match ?v with | Vfun _ _ _ _ => False | Vconstr _ _ => _ | Vbase _ => _ end |- _] => destruct v
+        end; shelve) : custom_automation.
