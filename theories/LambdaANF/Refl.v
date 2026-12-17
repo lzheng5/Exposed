@@ -324,6 +324,14 @@ Proof.
     exists (inr f); split; auto.
 Qed.
 
+Lemma R_err p :
+  forall i,
+    R i (Err p) (Err p).
+Proof.
+  intros.
+  destruct i; simpl; auto.
+Qed.
+
 Definition related e1 e2 :=
   forall i ρ1 ρ2,
     G i (occurs_free e1) ρ1 ρ2 ->

@@ -9,6 +9,12 @@ From Hammer Require Import Hammer Tactics Reflect.
 From Common Require Import Util.
 From LambdaANF Require Import Util Tactics ANF ValInd.
 
+Section ReflLex.
+
+  (* Parameters are found by instance resolution; see the comment on [PrimSig]
+   in ANF.v. *)
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
+
 (* Logical Relations *)
 Definition R' (P : nat -> val -> val -> Prop) (i : nat) (r1 : res) (r2 : res) :=
   match r1, r2 with

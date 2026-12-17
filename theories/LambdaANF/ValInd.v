@@ -9,10 +9,20 @@ From Common Require Import Base Util.
 From LambdaANF Require Import Util Tactics ANF.
 Export Base.
 
+(* Custom Value Induction Principle *)
+
+Section ValInd.
+
+  (* Parameters are found by instance resolution; see the comment on [PrimSig]
+   in ANF.v. *)
+Context `{Σ : PrimSig} `{PS : @PrimSem Σ}.
+
 Section ValInduct.
+
 Context {P : val -> Prop}
         {IHfun : forall f ρ xs e, P (Vfun f ρ xs e)}
-        {IHconstr : forall c vs, Forall P vs -> P (Vconstr c vs)}.
+        {IHconstr : forall c vs, Forall P vs -> P (Vconstr c vs)}
+        {IHbase : forall p, P (Vbase p)}.
 
 Fixpoint val_ind_inner (v : val) {struct v} : P v :=
   match v with
@@ -23,7 +33,8 @@ Fixpoint val_ind_inner (v : val) {struct v} : P v :=
        | [] => @Forall_nil val P
        | v :: vs => @Forall_cons val P v vs (val_ind_inner v) (loop vs)
        end in
-     IHconstr c vs (loop vs)
+      IHconstr c vs (loop vs)
+  | Vbase p => IHbase p
   end.
 End ValInduct.
 
@@ -31,19 +42,19 @@ Combined Scheme val_ind'' from val_ind_inner.
 
 Hint Extern 1 =>
        (match goal with
-        | [H : match ?v with | Vfun _ _ _ _ => _ | Vconstr _ _ => False end |- _] => destruct v
-        | [H : match ?v with | Vfun _ _ _ _ => False | Vconstr _ _ => _ end |- _] => destruct v
+        | [H : match ?v with | Vfun _ _ _ _ => _ | Vconstr _ _ => _ | Vbase _ => False end |- _] => destruct v
+        | [H : match ?v with | Vfun _ _ _ _ => False | Vconstr _ _ => _ | Vbase _ => _ end |- _] => destruct v
         end; shelve) : custom_automation.
 
 Hint Constructors val : core.
-
 
 Section ValInduct'.
 Context {P_val : val -> Prop}
         {P_env : env -> Prop}
         {IHVfun : forall f ρ xs e, P_env ρ -> P_val (Vfun f ρ xs e)}
         {IHVconstr : forall c vs, Forall P_val vs -> P_val (Vconstr c vs)}
-        {IHenv : forall ρ, (forall x v, ρ ! x = Some v -> P_val v) -> P_env ρ}.
+        {IHenv : forall ρ, (forall x v, ρ ! x = Some v -> P_val v) -> P_env ρ}
+        {IHbase : forall p, P_val (Vbase p)}.
 
 Fixpoint val_ind_inner'' (v : val) {struct v} : P_val v :=
   match v with
@@ -73,7 +84,10 @@ Fixpoint val_ind_inner'' (v : val) {struct v} : P_val v :=
         | v :: vs => @Forall_cons val P_val v vs (val_ind_inner'' v) (loop vs)
         end in
       IHVconstr c vs (loop vs)
+  | Vbase p => IHbase p
   end.
 End ValInduct'.
 
 Combined Scheme val_ind''' from val_ind_inner''.
+
+End ValInd.
