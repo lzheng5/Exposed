@@ -67,6 +67,8 @@ theories/SemAnnotate/CFAProp.v
 #theories/SemAnnotate/SimpleCFA.v
 #theories/SemAnnotate/kCFA.v
 theories/SemAnnotate/AAM.v
+theories/SemAnnotate/Parity.v
+theories/SemAnnotate/Contract.v
 #theories/SemAnnotate/WebAssignANF.v
 #theories/SemAnnotate/WebStrategy.v
 #theories/SemAnnotate/SimpleWebAssign.v

@@ -5561,10 +5561,10 @@ End AAM.
 
 (* Pair with any allocation policy for analyses without primitive syntax. *)
 Module NoPrimParams <: PRIM_PARAMS.
-  Definition signature : PrimSig := noop_sig.
+  Definition signature : PrimSig := NoPrim.signature.
   #[local] Existing Instance signature.
 
-  Definition semantics : @PrimSem signature := noop_sem.
+  Definition semantics : @PrimSem signature := NoPrim.semantics.
   #[local] Existing Instance semantics.
 
   Definition apval := unit.

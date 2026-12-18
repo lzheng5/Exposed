@@ -1,6 +1,9 @@
 From Coq Require Import Lists.List.
+From Coq Require Import Arith.PeanoNat.
 
 From Common Require Import Base.
+
+Import ListNotations.
 
 (* Primitives *)
 
@@ -63,21 +66,108 @@ Class PrimSig :=
 Class PrimSem `{Σ : PrimSig} :=
   { psem : prim -> list (pshape pval) -> pout pval perr }.
 
-Section Noop.
+Module NoPrim.
 
 (* The trivial instance: a language without primitives. Usable with any
    language parameterized by [PrimSig] / [PrimSem] (LambdaANF, LabeledANF, ...)
    and by the analyses over them. *)
-Definition noop_sig : PrimSig :=
+Definition signature : PrimSig :=
   {| prim := Datatypes.Empty_set;
      pval := Datatypes.Empty_set;
      perr := Datatypes.Empty_set |}.
 
-(* Name the signature explicitly in [@prim noop_sig] (no instance is in scope
-   here, so a bare [prim] would not reduce), and ascribe the scrutinee: [match]
-   elaboration does not unfold the projection by itself, but the ascription is
-   checked up to conversion. *)
-Definition noop_sem : @PrimSem noop_sig :=
-  {| psem := fun (p : @prim noop_sig) _ => match (p : Datatypes.Empty_set) with end |}.
+Definition semantics : @PrimSem signature :=
+  {| psem := fun (p : @prim signature) _ => match (p : Datatypes.Empty_set) with end |}.
 
-End Noop.
+End NoPrim.
+
+Module NatPrim.
+
+Inductive value :=
+| VNat : nat -> value
+| VBool : bool -> value.
+
+Inductive test := Even | Odd | Zero.
+
+Definition test_nat (t : test) (n : nat) : bool :=
+  match t with
+  | Even => Nat.even n
+  | Odd => negb (Nat.even n)
+  | Zero => Nat.eqb n 0
+  end.
+
+Inductive op :=
+| Lit : nat -> op
+| Test : test -> op
+| Add : op.
+
+Definition IsEven := Test Even.
+Definition IsOdd := Test Odd.
+Definition IsZero := Test Zero.
+
+Inductive error := BadOperands.
+
+Definition eval (p : op) (vs : list (pshape value)) : pout value error :=
+  match p, vs with
+  | Lit n, [] => PBase (VNat n)
+  | Test t, [SBase (VNat n)] => PBase (VBool (test_nat t n))
+  | Add, [SBase (VNat n); SBase (VNat m)] => PBase (VNat (n + m))
+  | _, _ => PErr BadOperands
+  end.
+
+Definition signature : PrimSig := {| prim := op; pval := value; perr := error |}.
+Definition semantics : @PrimSem signature := {| psem := eval |}.
+
+End NatPrim.
+
+Module ContractPrim.
+
+(* A party can name a component, but need not be the owner of the monitor.
+   The semantics of [Eprim] attaches the monitor's elimination site to an
+   error; it is not part of this label-independent payload. *)
+Definition party := nat.
+
+Inductive flat :=
+| IsNat : flat
+| Satisfies : NatPrim.test -> flat.
+
+Inductive op :=
+| Arith : NatPrim.op -> op
+| Mon : flat -> party -> op.
+
+Inductive error :=
+| BadOperands : error
+| Blame : party -> error.
+
+Definition accepts (c : flat) (n : nat) : bool :=
+  match c with
+  | IsNat => true
+  | Satisfies t => NatPrim.test_nat t n
+  end.
+
+Definition lift_arith {B} (o : pout B NatPrim.error) : pout B error :=
+  match o with
+  | PBase b => PBase b
+  | PArg j => PArg j
+  | PErr _ => PErr BadOperands
+  end.
+
+Definition eval (p : op) (vs : list (pshape NatPrim.value)) : pout NatPrim.value error :=
+  match p with
+  | Arith a => lift_arith (NatPrim.eval a vs)
+  | Mon c q =>
+      match vs with
+      | [SBase (NatPrim.VNat n)] =>
+          (* Copy the passing natural at the monitor's introduction site so
+             the analysis can refine it even if the operand was [AVtop]. *)
+          if accepts c n then PBase (NatPrim.VNat n) else PErr (Blame q)
+      | [_] => PErr (Blame q)
+      | _ => PErr BadOperands
+      end
+  end.
+
+Definition signature : PrimSig :=
+  {| prim := op; pval := NatPrim.value; perr := error |}.
+Definition semantics : @PrimSem signature := {| psem := eval |}.
+
+End ContractPrim.
