@@ -53,8 +53,8 @@ Out of scope for now (see [Later](#later)):
   continuations and `ai_esc`, where a concrete blame never goes, and every
   rule would have to filter it out.
 - **First-order contracts need no separate language.** A flat monitor is a
-  primitive that may fail with blame. Guards, contract values and two-party
-  blame are only needed for higher-order contracts.
+  primitive that may fail with blame. First-order contracts are base values.
+  Guards and two-party blame are only needed for higher-order contracts.
 - **No higher-order primitives.** A primitive never calls a function. Calling
   is a language form (`Eapp` / `Eletapp`), with its own fuel accounting and
   compatibility proof. Anything that must call a function, such as a guard
@@ -67,6 +67,17 @@ Out of scope for now (see [Later](#later)):
   so a primitive that looked inside a closure would not respect `V`. In
   return, compatibility with `V` is a theorem (`pstep_V`) rather than a
   per-instance obligation.
+- **`SConstr` must not expose fields.** In `LambdaANF/Refl.v`, `V 0`
+  relates constructors with equal tags and arities even when their fields
+  differ (for example `Box 0` and `Box 1`). At `V (S i)` the fields are
+  related at `i`, not at `S i`. If `psem` saw field shapes, it could
+  distinguish the two boxes at index zero, which breaks `V_shape`, and with
+  it `pstep_V`, which runs the same primitive on both sides. `Eproj`
+  consumes a step before the program uses a field. Keeping the primitive
+  view shallow also avoids walking nested values to check an outer header.
+  This is a logical-relation and cost-accounting choice, not a Coq
+  positivity restriction. A contract on constructor fields would have to be
+  checked by ordinary code (`Eproj` plus a call), not by a primitive.
 - **Boolean results use nullary constructors.** `IsEven`, `IsOdd`, and
   `IsZero` return `PConstr0`, so ordinary `Ecase` can branch on them. `BOOL_TAGS`
   supplies distinct true and false tags. Use the same tag module throughout a
@@ -77,7 +88,7 @@ Out of scope for now (see [Later](#later)):
 |-----------------------|--------------------------------|-----------------|----------------------------------|
 | Web assignment        | `Empty_set`                    | none            | eliminations `(l_intro, l_elim)` |
 | Even/odd              | numerals, `add1`, …            | parity lattice  | none                             |
-| First-order contracts | numerals, arithmetic, `Mon c q` | shared lattice  | failures: blame `(m, q)`         |
+| First-order contracts | numerals, arithmetic, `Lit c`, `Mon q` | exact nat/contract | failures: blame `(m, q)`         |
 
 Web assignment uses `Empty_set` rather than `unit`: `Eprim` then has no terms,
 and its cases are vacuous, instead of one operator with no meaning.
@@ -323,10 +334,11 @@ which branches of an `even?` test can be taken.
 
 ### Monitors
 
-A monitor is a primitive: `Eprim x l_i m (Mon c q) [y] k`.
+A monitor is a primitive: `Eprim x l_i m (Mon q) [c; y] k`.
 
-- `c` is a built-in flat contract (`int?`, `even?`, …) and is a static
-  argument of the operator, so contracts are not values.
+- `c` is a variable holding a first-class flat contract (`int?`, `even?`, …).
+  It is a base value, introduced by the primitive `Lit c`. Contracts are
+  first-order data, so a primitive may inspect them.
 - `q` is the party to blame. One party is enough: the `(pos, neg)` pair only
   exists so that arrow contracts can swap parties on the domain, and a flat
   check only ever blames whoever supplied the value.
@@ -365,12 +377,12 @@ argument or result, such as `(int? → int?) → int?`. Those need guards.
   compiled to fixed places.
 - **A range-check continuation** is only needed when applying a guard. Here
   the range check is ordinary ANF code.
-- **Contract values** and an `arrow` constructor are unnecessary: `c` is
-  static syntax and arrow contracts are compiled away.
+- **An `arrow` contract value** is unnecessary: arrow contracts are compiled
+  away into flat monitors.
 
 ### Abstract monitors and refinement
 
-`aprim (Mon c q)` on an abstract operand:
+`aprim (Mon q)` on an abstract contract `c` and target:
 
 - passes only, if every concrete value it stands for satisfies `c`;
 - blames `(m, q)` only, if none does;
@@ -386,8 +398,9 @@ unchanged. An operand returned unchanged keeps its tag, so its abstract value
 must approximate that tag: for an operand from the context that is `AVtop`,
 and the refinement would be lost. A fresh copy tagged at `l_i` can be
 approximated by the refined `AVbase l_i int`. Copying an integer is
-unobservable, so nothing is lost concretely. Sharing one lattice between even/odd and contracts (integer-ness,
-parity, top) makes this available.
+unobservable, so nothing is lost concretely. The contract domain is
+independent of parity: it tracks a natural exactly (`ANat n`), any natural
+(`ANatTop`), an exact contract, or top.
 
 This fixes the precision problem of a refinement-free analysis. For
 `f : int? → int?`, `f x = x + 1`:

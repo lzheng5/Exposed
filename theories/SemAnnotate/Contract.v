@@ -1,124 +1,125 @@
-From Coq Require Import Lists.List.
+﻿From Coq Require Import Lists.List PArith.BinPos Sets.Ensembles.
 From Common Require Import Prim.
-From SemAnnotate Require Import AAM Parity.
+From SemAnnotate Require Import AAM.
 
 Import ListNotations.
 
 Module FirstOrderContractParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
   Module Contract := ContractPrim BT.
   Module Nat := Contract.Nat.
-  Module Arithmetic := NatParityParams BT.
-  Import NatParityDomain.
 
-  Definition accepts_class (c : Contract.flat) (k : nat_class) : bool :=
-    match c with
-    | Contract.IsNat => true
-    | Contract.Satisfies t => test_class t k
+  (* Naturals and contracts are tracked exactly. [ANatTop] is any natural,
+     [ATop] is any base value. *)
+  Inductive base :=
+  | ANat (n : nat)
+  | ANatTop
+  | AContract (c : Contract.contract)
+  | ATop.
+
+  Definition approx_pval (b : base) (v : Contract.value) : Prop :=
+    match b, v with
+    | ANat m, Contract.VNat n => m = n
+    | AContract c, Contract.VContract d => c = d
+    | ANatTop, Contract.VNat _ | ATop, _ => True
+    | _, _ => False
     end.
 
-  Lemma accepts_class_correct c n :
-    accepts_class c (classify_nat n) = Contract.accepts c n.
-  Proof.
-    destruct c; cbn [accepts_class Contract.accepts].
-    - reflexivity.
-    - apply test_class_correct.
-  Qed.
-
-  Definition aeval (p : Contract.op) (ks : list (option nat_class)) : pout base Contract.error :=
-    match p with
-    | Contract.Arith a who => Contract.lift_arith who (Arithmetic.aeval a ks)
-    | Contract.Mon c who =>
-        match ks with
-        | [Some k] =>
-            if accepts_class c k then PBase (ANat k) else PErr (Contract.Blame who)
-        | [_] => PErr (Contract.Blame who)
-        | _ => PErr Contract.BadOperands
-        end
+  Definition abstract_out (o : pout Contract.value Contract.error) : pout base Contract.error :=
+    match o with
+    | PBase (Contract.VNat n) => PBase (ANat n)
+    | PBase (Contract.VContract c) => PBase (AContract c)
+    | PArg j => PArg j
+    | PErr f => PErr f
+    | PConstr0 t => PConstr0 t
     end.
 
-  Lemma lift_arith_sound who ao o :
-    approx_pout approx_pval ao o ->
-    approx_pout approx_pval (Contract.lift_arith who ao) (Contract.lift_arith who o).
-  Proof.
-    destruct ao as [b | j | fa | t], o as [v | j' | fc | t'];
-      cbn [approx_pout]; intros H; try contradiction.
-    - exact H.
-    - exact H.
-    - subst fc. destruct fa; reflexivity.
-    - exact H.
-  Qed.
-
-  Lemma aeval_classify p vs :
-    approx_pout approx_pval (aeval p (map classify_shape vs)) (Contract.eval p vs).
-  Proof.
-    destruct p as [a who | c who].
-    - cbn [aeval Contract.eval].
-      apply lift_arith_sound. exact (Arithmetic.aeval_classify a vs).
-    - destruct vs as [|s [|s' vs]]; try reflexivity.
-      all: destruct s as [[n] | tag k | k]; try reflexivity.
-      cbn [map classify_shape aeval Contract.eval].
-      rewrite accepts_class_correct.
-      destruct (Contract.accepts c n); [now left | reflexivity].
-  Qed.
+  Lemma abstract_out_sound o : approx_pout approx_pval (abstract_out o) o.
+  Proof. destruct o as [[n | c] | j | f | t]; reflexivity. Qed.
 
   Definition signature := Contract.signature.
   Definition semantics : @PrimSem signature := Contract.semantics.
-  Definition apval := NatParityDomain.base.
-  Definition aptop := NatParityDomain.ATop.
-  Definition approx_pval := NatParityDomain.approx_pval.
-  Definition approx_pval_top := NatParityDomain.approx_pval_top.
-  Definition apsem := NatParityDomain.transfer aeval.
+  Definition apval := base.
+  Definition aptop := ATop.
+  Lemma approx_pval_top v : approx_pval aptop v.
+  Proof. destruct v; exact I. Qed.
+
+  (* The outcomes over every operand list the abstract operands describe. *)
+  Definition apsem (p : Contract.op) (avs : list (option (pshape apval)))
+      : Ensemble (pout apval Contract.error) :=
+    fun ao => exists vs,
+      Forall2 (approx_pshape approx_pval) avs vs /\ ao = abstract_out (Contract.eval p vs).
 
   Lemma apsem_sound p avs vs :
     Forall2 (approx_pshape approx_pval) avs vs ->
     exists o, apsem p avs o /\ approx_pout approx_pval o (@psem signature semantics p vs).
   Proof.
-    exact (NatParityDomain.transfer_sound Contract.eval aeval aeval_classify p avs vs).
+    intros H. exists (abstract_out (Contract.eval p vs)); split.
+    - now exists vs.
+    - apply abstract_out_sound.
   Qed.
 
   Example even_monitor_on_unknown who :
-    let op := Contract.Mon (Contract.Satisfies Nat.Even) who in
-    apsem op [None] (PErr (Contract.Blame who)) /\
-    apsem op [None] (PBase (ANat Zero)) /\
-    apsem op [None] (PBase (ANat PositiveEven)).
+    let c := Contract.CSatisfies Nat.Even in
+    let args := [Some (SBase (AContract c)); None] in
+    apsem (Contract.Mon who) args (PErr (Contract.Blame who)) /\
+    apsem (Contract.Mon who) args (PBase (ANat 0)) /\
+    apsem (Contract.Mon who) args (PBase (ANat 2)).
   Proof.
     split; [|split].
-    - exists [Some Odd]; split; [|reflexivity].
-      constructor; [right; apply all_nat_classes_complete | constructor].
-    - exists [Some Zero]; split; [|reflexivity].
-      constructor; [right; apply all_nat_classes_complete | constructor].
-    - exists [Some PositiveEven]; split; [|reflexivity].
-      constructor; [right; apply all_nat_classes_complete | constructor].
+    - exists [SBase (Contract.VContract (Contract.CSatisfies Nat.Even)); SBase (Contract.VNat 1)].
+      split; [repeat constructor | reflexivity].
+    - exists [SBase (Contract.VContract (Contract.CSatisfies Nat.Even)); SBase (Contract.VNat 0)].
+      split; [repeat constructor | reflexivity].
+    - exists [SBase (Contract.VContract (Contract.CSatisfies Nat.Even)); SBase (Contract.VNat 2)].
+      split; [repeat constructor | reflexivity].
   Qed.
 
-  Example nat_monitor_on_unknown who :
-    apsem (Contract.Mon Contract.IsNat who) [None] (PErr (Contract.Blame who)).
+  Example unknown_contract_can_pass_or_blame who :
+    let args := [None; Some (SBase (ANat 0))] in
+    apsem (Contract.Mon who) args (PBase (ANat 0)) /\
+    apsem (Contract.Mon who) args (PErr (Contract.Blame who)).
   Proof.
-    exists [None]; split; [|reflexivity].
-    constructor; [now left | constructor].
+    split.
+    - exists [SBase (Contract.VContract Contract.CNat); SBase (Contract.VNat 0)].
+      split; [repeat constructor | reflexivity].
+    - exists [SBase (Contract.VContract (Contract.CSatisfies Nat.Odd)); SBase (Contract.VNat 0)].
+      split; [repeat constructor | reflexivity].
   Qed.
 
-  Example div_by_zero_blames who :
-    Contract.eval (Contract.Div who) [SBase (Nat.VNat 7); SBase (Nat.VNat 0)] =
+  Example tag_contract_returns_constructor_unchanged t who :
+    Contract.eval (Contract.Mon who)
+      [SBase (Contract.VContract (Contract.CTag t 2)); SConstr t 2] = PArg 1.
+  Proof.
+    cbn [Contract.eval Contract.accepts].
+    now rewrite Pos.eqb_refl.
+  Qed.
+
+  Example arity_contract_blames_wrong_arity who :
+    Contract.eval (Contract.Mon who)
+      [SBase (Contract.VContract (Contract.CArity 1)); SFun 2] =
     PErr (Contract.Blame who).
   Proof. reflexivity. Qed.
 
-  Example div_by_positive_succeeds who :
-    Contract.eval (Contract.Div who) [SBase (Nat.VNat 7); SBase (Nat.VNat 2)] =
-    PBase (Nat.VNat 3).
+  Example contract_is_not_arithmetic_operand who :
+    Contract.eval (Contract.Arith Nat.Add who)
+      [SBase (Contract.VContract Contract.CNat); SBase (Contract.VNat 1)] =
+    PErr Contract.BadOperands.
+  Proof. reflexivity. Qed.
+
+  Example div_by_zero_blames who :
+    Contract.eval (Contract.Div who) [SBase (Contract.VNat 7); SBase (Contract.VNat 0)] =
+    PErr (Contract.Blame who).
   Proof. reflexivity. Qed.
 
   Example div_by_unknown_nat who :
-    let args := [Some (SBase (ANat Odd)); Some (SBase ATop)] in
+    let args := [Some (SBase (ANat 7)); Some (SBase ANatTop)] in
     apsem (Contract.Div who) args (PErr (Contract.Blame who)) /\
-    apsem (Contract.Div who) args (PBase ATop).
+    apsem (Contract.Div who) args (PBase (ANat 3)).
   Proof.
     split.
-    - exists [Some Odd; Some Zero]; split; [|reflexivity].
-      constructor; [now left |].
-      constructor; [apply all_nat_classes_complete | constructor].
-    - exists [Some Odd; Some PositiveEven]; split; [|reflexivity].
-      constructor; [now left |].
-      constructor; [apply all_nat_classes_complete | constructor].
+    - exists [SBase (Contract.VNat 7); SBase (Contract.VNat 0)].
+      split; [repeat constructor | reflexivity].
+    - exists [SBase (Contract.VNat 7); SBase (Contract.VNat 2)].
+      split; [repeat constructor | reflexivity].
   Qed.
 End FirstOrderContractParams.

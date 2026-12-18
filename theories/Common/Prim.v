@@ -187,14 +187,31 @@ Module Nat := NatPrim BT.
    error; it is not part of this label-independent payload. *)
 Definition party := nat.
 
-Inductive flat :=
-| IsNat : flat
-| Satisfies : Nat.test -> flat.
+(* First-order contracts, as first-class data. Each form inspects only the
+   shape of its operand. Booleans are nullary constructors, so [CBool] is a
+   shape test, not a base-value test. *)
+Inductive contract :=
+| CAny                                  (* accepts anything *)
+| CNat                                  (* a natural *)
+| CBool                                 (* a boolean constructor *)
+| CSatisfies (t : Nat.test)             (* a natural passing [t] *)
+| CArity (n : nat)                      (* a closure of arity [n] *)
+| CTag (tag : ctor_tag) (arity : nat)   (* a constructor, tag and arity *)
+| CAnd (l r : contract)
+| COr (l r : contract)
+| CNot (c : contract).
 
-(* [who] is used when arithmetic reports division by zero. *)
+(* Contracts are base values, next to naturals. *)
+Inductive value :=
+| VNat : nat -> value
+| VContract : contract -> value.
+
+(* [who] is used when arithmetic reports division by zero. [Mon who] takes
+   [contract; target]. *)
 Inductive op :=
 | Arith (a : Nat.op) (who : party)
-| Mon (c : flat) (who : party).
+| Lit (c : contract)
+| Mon (who : party).
 
 Definition Div (who : party) : op := Arith Nat.Div who.
 
@@ -202,37 +219,64 @@ Inductive error :=
 | BadOperands : error
 | Blame (who : party).
 
-Definition accepts (c : flat) (n : nat) : bool :=
+Fixpoint accepts (c : contract) (s : pshape value) : bool :=
   match c with
-  | IsNat => true
-  | Satisfies t => Nat.test_nat t n
+  | CAny => true
+  | CNat => match s with SBase (VNat _) => true | _ => false end
+  | CBool => match Nat.bool_of_pshape s with Some _ => true | None => false end
+  | CSatisfies t =>
+      match s with SBase (VNat n) => Nat.test_nat t n | _ => false end
+  | CArity n =>
+      match s with SFun m => PeanoNat.Nat.eqb n m | _ => false end
+  | CTag t n =>
+      match s with
+      | SConstr t' m => andb (Pos.eqb t t') (PeanoNat.Nat.eqb n m)
+      | _ => false
+      end
+  | CAnd l r => andb (accepts l s) (accepts r s)
+  | COr l r => orb (accepts l s) (accepts r s)
+  | CNot c => negb (accepts c s)
   end.
 
-Definition lift_arith {B} (who : party) (o : pout B Nat.error) : pout B error :=
+(* Arithmetic sees a contract operand as a non-natural shape. *)
+Definition arith_shape (s : pshape value) : pshape Nat.value :=
+  match s with
+  | SBase (VNat n) => SBase (Nat.VNat n)
+  | SBase (VContract _) => SFun 0
+  | SConstr t k => SConstr t k
+  | SFun k => SFun k
+  end.
+
+Definition of_nat (v : Nat.value) : value :=
+  match v with Nat.VNat n => VNat n end.
+
+Definition lift_arith {B V} (lift : B -> V) (who : party)
+    (o : pout B Nat.error) : pout V error :=
   match o with
-  | PBase b => PBase b
+  | PBase b => PBase (lift b)
   | PArg j => PArg j
   | PErr Nat.BadNatOperands => PErr BadOperands
   | PErr Nat.DivisionByZero => PErr (Blame who)
   | PConstr0 t => PConstr0 t
   end.
 
-Definition eval (p : op) (vs : list (pshape Nat.value)) : pout Nat.value error :=
-  match p with
-  | Arith a who => lift_arith who (Nat.eval a vs)
-  | Mon c who =>
-      match vs with
-      | [SBase (Nat.VNat n)] =>
-          (* Copy the passing natural at the monitor's introduction site so
-             the analysis can refine it even if the operand was [AVtop]. *)
-          if accepts c n then PBase (Nat.VNat n) else PErr (Blame who)
-      | [_] => PErr (Blame who)
-      | _ => PErr BadOperands
-      end
+Definition eval (p : op) (vs : list (pshape value)) : pout value error :=
+  match p, vs with
+  | Arith a who, _ =>
+      lift_arith of_nat who (Nat.eval a (map arith_shape vs))
+  | Lit c, [] => PBase (VContract c)
+  | Mon who, [SBase (VContract c); s] =>
+      if accepts c s then
+        (* Copy a passing base value at the monitor's introduction site so
+           the analysis can refine it even if the operand was [AVtop].
+           Return anything else unchanged. *)
+        match s with SBase v => PBase v | _ => PArg 1 end
+      else PErr (Blame who)
+  | _, _ => PErr BadOperands
   end.
 
 Definition signature : PrimSig :=
-  {| prim := op; pval := Nat.value; perr := error |}.
+  {| prim := op; pval := value; perr := error |}.
 Definition semantics : @PrimSem signature := {| psem := eval |}.
 
 End ContractPrim.
