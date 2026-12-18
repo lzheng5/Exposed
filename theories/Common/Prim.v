@@ -139,19 +139,27 @@ Definition test_nat (t : test) (n : nat) : bool :=
 Inductive op :=
 | Lit : nat -> op
 | Test : test -> op
-| Add : op.
+| Add : op
+| Div : op.
 
 Definition IsEven := Test Even.
 Definition IsOdd := Test Odd.
 Definition IsZero := Test Zero.
 
-Inductive error := BadNatOperands.
+Inductive error := BadNatOperands | DivisionByZero.
 
 End NatSyntax.
 
 Module NatPrim (BT : BOOL_TAGS).
 Include NatSyntax.
 Include BoolCodec BT.
+
+(* Guard zero explicitly: Coq's [Nat.div] is total. *)
+Definition eval_div (n d : nat) : pout NatSyntax.value NatSyntax.error :=
+  match d with
+  | 0 => PErr NatSyntax.DivisionByZero
+  | S _ => PBase (NatSyntax.VNat (Nat.div n d))
+  end.
 
 Definition eval (p : NatSyntax.op) (vs : list (pshape NatSyntax.value))
     : pout NatSyntax.value NatSyntax.error :=
@@ -160,6 +168,8 @@ Definition eval (p : NatSyntax.op) (vs : list (pshape NatSyntax.value))
   | NatSyntax.Test t, [SBase (NatSyntax.VNat n)] => pout_of_bool (NatSyntax.test_nat t n)
   | NatSyntax.Add, [SBase (NatSyntax.VNat n); SBase (NatSyntax.VNat m)] =>
       PBase (NatSyntax.VNat (n + m))
+  | NatSyntax.Div, [SBase (NatSyntax.VNat n); SBase (NatSyntax.VNat d)] =>
+      eval_div n d
   | _, _ => PErr NatSyntax.BadNatOperands
   end.
 
@@ -181,9 +191,12 @@ Inductive flat :=
 | IsNat : flat
 | Satisfies : Nat.test -> flat.
 
+(* [who] is used when arithmetic reports division by zero. *)
 Inductive op :=
-| Arith : Nat.op -> op
+| Arith (a : Nat.op) (who : party)
 | Mon (c : flat) (who : party).
+
+Definition Div (who : party) : op := Arith Nat.Div who.
 
 Inductive error :=
 | BadOperands : error
@@ -195,17 +208,18 @@ Definition accepts (c : flat) (n : nat) : bool :=
   | Satisfies t => Nat.test_nat t n
   end.
 
-Definition lift_arith {B} (o : pout B Nat.error) : pout B error :=
+Definition lift_arith {B} (who : party) (o : pout B Nat.error) : pout B error :=
   match o with
   | PBase b => PBase b
   | PArg j => PArg j
-  | PErr _ => PErr BadOperands
+  | PErr Nat.BadNatOperands => PErr BadOperands
+  | PErr Nat.DivisionByZero => PErr (Blame who)
   | PConstr0 t => PConstr0 t
   end.
 
 Definition eval (p : op) (vs : list (pshape Nat.value)) : pout Nat.value error :=
   match p with
-  | Arith a => lift_arith (Nat.eval a vs)
+  | Arith a who => lift_arith who (Nat.eval a vs)
   | Mon c who =>
       match vs with
       | [SBase (Nat.VNat n)] =>

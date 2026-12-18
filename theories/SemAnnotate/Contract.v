@@ -26,7 +26,7 @@ Module FirstOrderContractParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
 
   Definition aeval (p : Contract.op) (ks : list (option nat_class)) : pout base Contract.error :=
     match p with
-    | Contract.Arith a => Contract.lift_arith (Arithmetic.aeval a ks)
+    | Contract.Arith a who => Contract.lift_arith who (Arithmetic.aeval a ks)
     | Contract.Mon c who =>
         match ks with
         | [Some k] =>
@@ -36,23 +36,29 @@ Module FirstOrderContractParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
         end
     end.
 
-  Lemma abstract_out_lift_arith o :
-    abstract_out (Contract.lift_arith o) = Contract.lift_arith (abstract_out o).
-  Proof. destruct o; reflexivity. Qed.
+  Lemma lift_arith_sound who ao o :
+    approx_pout approx_pval ao o ->
+    approx_pout approx_pval (Contract.lift_arith who ao) (Contract.lift_arith who o).
+  Proof.
+    destruct ao as [b | j | fa | t], o as [v | j' | fc | t'];
+      cbn [approx_pout]; intros H; try contradiction.
+    - exact H.
+    - exact H.
+    - subst fc. destruct fa; reflexivity.
+    - exact H.
+  Qed.
 
   Lemma aeval_classify p vs :
-    aeval p (map classify_shape vs) =
-    abstract_out (Contract.eval p vs).
+    approx_pout approx_pval (aeval p (map classify_shape vs)) (Contract.eval p vs).
   Proof.
-    destruct p as [a | c who].
+    destruct p as [a who | c who].
     - cbn [aeval Contract.eval].
-      rewrite abstract_out_lift_arith.
-      exact (f_equal (@Contract.lift_arith base) (Arithmetic.aeval_classify a vs)).
+      apply lift_arith_sound. exact (Arithmetic.aeval_classify a vs).
     - destruct vs as [|s [|s' vs]]; try reflexivity.
       all: destruct s as [[n] | tag k | k]; try reflexivity.
       cbn [map classify_shape aeval Contract.eval].
       rewrite accepts_class_correct.
-      destruct (Contract.accepts c n); reflexivity.
+      destruct (Contract.accepts c n); [now left | reflexivity].
   Qed.
 
   Definition signature := Contract.signature.
@@ -90,5 +96,29 @@ Module FirstOrderContractParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
   Proof.
     exists [None]; split; [|reflexivity].
     constructor; [now left | constructor].
+  Qed.
+
+  Example div_by_zero_blames who :
+    Contract.eval (Contract.Div who) [SBase (Nat.VNat 7); SBase (Nat.VNat 0)] =
+    PErr (Contract.Blame who).
+  Proof. reflexivity. Qed.
+
+  Example div_by_positive_succeeds who :
+    Contract.eval (Contract.Div who) [SBase (Nat.VNat 7); SBase (Nat.VNat 2)] =
+    PBase (Nat.VNat 3).
+  Proof. reflexivity. Qed.
+
+  Example div_by_unknown_nat who :
+    let args := [Some (SBase (ANat Odd)); Some (SBase ATop)] in
+    apsem (Contract.Div who) args (PErr (Contract.Blame who)) /\
+    apsem (Contract.Div who) args (PBase ATop).
+  Proof.
+    split.
+    - exists [Some Odd; Some Zero]; split; [|reflexivity].
+      constructor; [now left |].
+      constructor; [apply all_nat_classes_complete | constructor].
+    - exists [Some Odd; Some PositiveEven]; split; [|reflexivity].
+      constructor; [now left |].
+      constructor; [apply all_nat_classes_complete | constructor].
   Qed.
 End FirstOrderContractParams.

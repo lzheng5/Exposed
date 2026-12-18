@@ -84,6 +84,9 @@ Proof.
   - rewrite class_even_add, <- !even_from_class. apply Nat.even_add.
 Qed.
 
+Lemma classify_positive n : classify_nat (S n) <> Zero.
+Proof. unfold classify_nat. destruct (Nat.even (S n)); discriminate. Qed.
+
 Inductive base :=
 | ANat : nat_class -> base
 | ATop : base.
@@ -98,6 +101,20 @@ Definition approx_pval (b : base) (v : NatSyntax.value) : Prop :=
 
 Lemma approx_pval_top v : approx_pval ATop v.
 Proof. now right. Qed.
+
+(* With a positive divisor, a zero numerator is exact. For a nonzero
+   numerator, parity alone does not determine the quotient's class. *)
+Definition div_class (k : nat_class) : base :=
+  match k with Zero => ANat Zero | _ => ATop end.
+
+Lemma div_class_sound n d :
+  approx_pval (div_class (classify_nat n)) (NatSyntax.VNat (Nat.div n (S d))).
+Proof.
+  destruct n as [|n].
+  - rewrite Nat.div_0_l by discriminate. now left.
+  - destruct (classify_nat (S n)) eqn:Hn; try apply approx_pval_top.
+    exfalso; exact (classify_positive n Hn).
+Qed.
 
 Definition classify_shape (s : pshape NatSyntax.value) : option nat_class :=
   match s with
@@ -134,18 +151,6 @@ Proof.
   - right. apply all_nat_classes_complete.
 Qed.
 
-Definition abstract_out {F} (o : pout NatSyntax.value F) : pout base F :=
-  match o with
-  | PBase v => PBase (abstract_base v)
-  | PArg j => PArg j
-  | PErr f => PErr f
-  | PConstr0 t => PConstr0 t
-  end.
-
-Lemma abstract_out_sound {F} (o : pout NatSyntax.value F) :
-  approx_pout approx_pval (abstract_out o) o.
-Proof. destruct o; try reflexivity; now left. Qed.
-
 (* Lift direct evaluation on class tuples to a set of possible outcomes. *)
 Definition transfer {P F} (aeval : P -> list (option nat_class) -> pout base F)
     (p : P) (avs : list (option (pshape base))) : Ensemble (pout base F) :=
@@ -156,19 +161,20 @@ Definition transfer {P F} (aeval : P -> list (option nat_class) -> pout base F)
 Lemma transfer_sound {P F}
     (eval : P -> list (pshape NatSyntax.value) -> pout NatSyntax.value F)
     (aeval : P -> list (option nat_class) -> pout base F)
-    (Hclass : forall p vs, aeval p (map classify_shape vs) = abstract_out (eval p vs))
+    (Hclass : forall p vs,
+      approx_pout approx_pval (aeval p (map classify_shape vs)) (eval p vs))
     p avs vs :
   Forall2 (approx_pshape approx_pval) avs vs ->
   exists ao, transfer aeval p avs ao /\ approx_pout approx_pval ao (eval p vs).
 Proof.
   intros H.
-  exists (abstract_out (eval p vs)); split.
+  exists (aeval p (map classify_shape vs)); split.
   - exists (map classify_shape vs); split.
     + induction H as [|a s avs vs Ha Hvs IH]; cbn [map].
       * constructor.
       * constructor; [now apply operand_classes_sound | exact IH].
-    + symmetry. apply Hclass.
-  - apply abstract_out_sound.
+    + reflexivity.
+  - apply Hclass.
 Qed.
 
 End NatParityDomain.
@@ -177,29 +183,49 @@ Module NatParityParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
   Module Nat := NatPrim BT.
   Import NatParityDomain.
 
+  Definition aeval_div (k l : nat_class) : pout base Nat.error :=
+    match l with
+    | Zero => PErr Nat.DivisionByZero
+    | _ => PBase (div_class k)
+    end.
+
+  Lemma aeval_div_sound n d :
+    approx_pout approx_pval (aeval_div (classify_nat n) (classify_nat d)) (Nat.eval_div n d).
+  Proof.
+    destruct d as [|d]; [reflexivity |].
+    destruct (classify_nat (S d)) eqn:Hd.
+    - exfalso; exact (classify_positive d Hd).
+    - exact (div_class_sound n d).
+    - exact (div_class_sound n d).
+  Qed.
+
   Definition aeval (p : Nat.op) (ks : list (option nat_class)) : pout base Nat.error :=
     match p, ks with
     | Nat.Lit n, [] => PBase (ANat (classify_nat n))
     | Nat.Test t, [Some k] => Nat.pout_of_bool (test_class t k)
     | Nat.Add, [Some k; Some l] => PBase (ANat (add_class k l))
+    | Nat.Div, [Some k; Some l] => aeval_div k l
     | _, _ => PErr Nat.BadNatOperands
     end.
 
   Lemma aeval_classify p vs :
-    aeval p (map classify_shape vs) =
-    abstract_out (Nat.eval p vs).
+    approx_pout approx_pval (aeval p (map classify_shape vs)) (Nat.eval p vs).
   Proof.
-    destruct p as [n | t |].
-    - destruct vs; reflexivity.
+    destruct p as [n | t | | ].
+    - destruct vs; [now left | reflexivity].
     - destruct vs as [|s [|s' vs]]; try reflexivity.
       all: destruct s as [[n] | tag k | k]; try reflexivity.
-      cbn [map classify_shape aeval Nat.eval Nat.pout_of_bool abstract_out].
+      cbn [map classify_shape aeval Nat.eval Nat.pout_of_bool approx_pout].
       now rewrite test_class_correct.
     - destruct vs as [|s [|s' [|s'' vs]]]; try reflexivity.
       all: destruct s as [[n] | tag k | k]; try reflexivity.
       all: destruct s' as [[m] | tag' k' | k']; try reflexivity.
-      cbn [map classify_shape aeval Nat.eval abstract_out abstract_base].
-      now rewrite classify_add.
+      cbn [map classify_shape aeval Nat.eval approx_pout].
+      left; cbn [abstract_base]; now rewrite classify_add.
+    - destruct vs as [|s [|s' [|s'' vs]]]; try reflexivity.
+      all: destruct s as [[n] | tag k | k]; try reflexivity.
+      all: destruct s' as [[d] | tag' k' | k']; try reflexivity.
+      exact (aeval_div_sound n d).
   Qed.
 
   Definition signature := Nat.signature.
@@ -226,6 +252,10 @@ Module NatParityParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
 
   Example odd_plus_odd_abstract :
     aeval Nat.Add [Some Odd; Some Odd] = PBase (ANat PositiveEven).
+  Proof. reflexivity. Qed.
+
+  Example zero_div_positive_abstract :
+    aeval Nat.Div [Some Zero; Some PositiveEven] = PBase (ANat Zero).
   Proof. reflexivity. Qed.
 
   #[local] Existing Instance signature.
