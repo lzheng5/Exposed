@@ -1275,8 +1275,7 @@ Definition prim_int (c : color) (le : label) (vs : list clval) : interactions :=
   fun edge => exists A site v,
     List.In (CTAG cval A site v) vs /\ edge = (site, (c, le)).
 
-(* TODO: rename cpval *)
-Definition cprim_operand (c : color) (v : clval) : Prop :=
+Definition cpval (c : color) (v : clval) : Prop :=
   match v with
   | CTAG _ A (c', l) w =>
       c' <> c -> aval_of l w (ai_esc A) /\ ((l, l_top_elim) \in ai_int A)
@@ -1490,7 +1489,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : time) (β 
 | Cbstep_prim :
   forall {x li le p ys k vs v i Rs r I},
     get_list ys ρ = Some vs ->
-    Forall (cprim_operand c) vs ->
+    Forall (cpval c) vs ->
     cpstep A c li p vs = Some (inl v) ->
     cescaped c v ->
     cstored A c (alloc x (atime_of c δ)) v ->
@@ -1500,7 +1499,7 @@ Inductive cbstep (A : analysis_result) (c : color) (bdr : bool) (δ : time) (β 
 | Cbstep_prim_err :
   forall {x li le p ys k vs fl Rs},
     get_list ys ρ = Some vs ->
-    Forall (cprim_operand c) vs ->
+    Forall (cpval c) vs ->
     cpstep A c li p vs = Some (inr fl) ->
     ((le, fl) \in ai_err A) ->
     cbstep A c bdr δ β ρ (Eprim x li le p ys k) 0 Rs (CErr (c, le) fl) (prim_int c le vs)
@@ -2104,13 +2103,18 @@ Proof.
     intros T HT; exists b; auto.
 Qed.
 
-(* Question: what does this definition mean? forall T sounds very strang. *)
-(* A selected abstract operand approximates its shape. If a primitive
-   returns this operand unchanged, copying the selected value also
-   preserves the original operand's value-flow invariant. *)
+(* [prim_arg A c av v]: the abstract operand [av] stands for the concrete
+   operand [v].
+
+   Its shape approximates [v]'s (all [apsem] sees), and for any
+   abstract set [R] containing [av], [v] flows in [R]. [R] is meant to be the
+   primitive's return set: if the primitive returns this operand unchanged
+   ([PArg j]), [av] is in [R], so the concrete result [v] flows in [R].
+   [R] is quantified because the return set is not known when the operand
+   witnesses are chosen. *)
 Definition prim_arg A c (av : aval) (v : clval) : Prop :=
   approx_pshape approx_pval (ashape av) (cshape v) /\
-  forall T, (av \in T) -> cflows A c T v.
+  forall R, (av \in R) -> cflows A c R v.
 
 Lemma cflows_prim_arg {Θ A c avs v} :
   wf_cval Θ v ->
@@ -2123,15 +2127,15 @@ Proof.
     + destruct (aval_of_witness (A := A') (c := c) (proj2 (wf_cval_CTag_inv Hwf)) Hlocal)
         as [av [Hin [_ [Hshape Hcopy]]]].
       exists av; split; [exact Hin |].
-      split; [exact Hshape | intros T HT; simpl; split].
+      split; [exact Hshape | intros R HT; simpl; split].
       * intros _; left; apply Hcopy; exact HT.
       * intros Hneq; contradiction.
     + exists AVtop; split; [exact Htop |].
-      split; [exact I | intros T HT; simpl; split].
+      split; [exact I | intros R HT; simpl; split].
       * intros _; right; auto.
       * intros Hneq; contradiction.
   - exists AVtop; split; [exact (Hforeign Hneq) |].
-    split; [exact I | intros T HT; simpl; split].
+    split; [exact I | intros R HT; simpl; split].
     + intros Heq; contradiction.
     + intros _; exact HT.
 Qed.
@@ -2155,7 +2159,7 @@ Lemma prim_operands_escape {Θ c vs} :
   analysis_context_escape_ok Θ ->
   Forall (wf_cval Θ) vs ->
   Forall (cescaped c) vs ->
-  Forall (cprim_operand c) vs.
+  Forall (cpval c) vs.
 Proof.
   intros Hesc Hwf Hforeign.
   rewrite Forall_forall in *.
@@ -2235,17 +2239,11 @@ Proof.
     subst j'.
     destruct (nth_error vs j) as [v'|] eqn:Hnth; inversion Hstep; subst v'.
     assert (Hrev : Forall2 (fun v av => prim_arg A c av v) vs avs).
-    {
-      induction Hargs; constructor; eauto.
-      eapply IHHargs; eauto.
-      simpl in *.
-      admit.
-      admit.
-    }
+    { clear - Hargs. induction Hargs; constructor; assumption. }
     destruct (Forall2_nth_error Hnth Hrev) as [av [Hav [_ Hcopy]]].
     apply Hcopy; right; exists j; auto.
   - discriminate.
-Admitted.
+Qed.
 
 Lemma aprim_err_sound {A c li le p avs vs fl} :
   Forall2 (prim_arg A c) avs vs ->
@@ -2559,7 +2557,7 @@ Qed.
    continuation of a call binding its result runs with that result bound. *)
 Lemma prim_int_handover {Θ c le vs} :
   Forall (wf_cval Θ) vs ->
-  Forall (cprim_operand c) vs ->
+  Forall (cpval c) vs ->
   forall c', c' <> c -> approx_int c' (ai_int (Θ c')) (prim_int c le vs).
 Proof.
   intros Hwf Hoperands c' Hneq.
@@ -5276,23 +5274,19 @@ Section BehaviorRefinement.
     forall v2, (forall i, V θ i v1 v2) -> val_ref v1 v2.
   Proof.
     intros Hwf.
-  Admitted.
-  (*
-    induction Hwf as [l w Hw IHw
-                     | f ρ xs e Γ Hρ IHρ Hfv
-                     | t
-                     | t v vs Hv IHv Hvs IHvs
-                     | n
-                     | Γ ρ Hget IHget Hdom]
-      using wf_val_mut
-      with (P0 := fun w _ =>
-                    forall t vs1,
-                      w = Vconstr t vs1 ->
-                      forall vs2,
-                        (forall i, Forall2 (V θ i) vs1 vs2) ->
-                        Forall2 val_ref vs1 vs2)
-           (P1 := fun _ _ _ => True).
+    refine (wf_val_mut
+              (fun v1 _ => forall v2, (forall i, V θ i v1 v2) -> val_ref v1 v2)
+              (fun w _ =>
+                 forall t vs1,
+                   w = Vconstr t vs1 ->
+                   forall vs2,
+                     (forall i, Forall2 (V θ i) vs1 vs2) ->
+                     Forall2 val_ref vs1 vs2)
+              (fun _ _ _ => True)
+              _ _ _ _ _ _ v1 Hwf).
     - (* WF_TAG *)
+      intros l w Hw IHw.
+      cbv beta in IHw.
       intros v2 HV.
       destruct v2 as [A2 [c2 l2] w2].
       pose proof (HV 0) as HV0; simpl in HV0.
@@ -5311,28 +5305,36 @@ Section BehaviorRefinement.
         eapply Forall2_length; eauto.
       + subst n2; apply Ref_TAG; apply Ref_Vbase.
     - (* WF_Vfun *)
+      intros f ρ xs e Γ Hρ IHρ Hfv.
       intros t vs1 Heq; discriminate Heq.
     - (* WF_Vconstr_nil *)
+      intros t.
       intros t' vs1 Heq vs2 HVs.
       injection Heq as <- <-.
       destruct vs2 as [| v2 vs2']; [constructor |].
-      specialize (HVs 0); fcrush.
+      specialize (HVs 0).
+      inv HVs.
     - (* WF_Vconstr *)
+      intros t v vs Hv IHv Hvs IHvs.
+      cbv beta in IHv, IHvs.
       intros t' vs1 Heq vs2 HVs.
       injection Heq as <- <-.
       destruct vs2 as [| v2 vs2'].
-      + specialize (HVs 0); fcrush.
+      + specialize (HVs 0).
+        inv HVs.
       + constructor.
         * apply IHv; intros i.
           pose proof (HVs i) as HVi; inversion HVi; assumption.
         * apply (IHvs t vs eq_refl); intros i.
           pose proof (HVs i) as HVi; inversion HVi; assumption.
     - (* WF_Vbase *)
+      intros n.
       intros t vs1 Heq; discriminate Heq.
     - (* WF_env *)
+      intros Γ ρ Hget IHget Hdom.
       exact I.
   Qed.
-*)
+
   Theorem V_val_ref {θ v1 v2} :
     (forall i, V θ i v1 v2) ->
     val_ref v1 v2.
@@ -5559,25 +5561,10 @@ End AAM.
 
 (* Pair with any allocation policy for analyses without primitive syntax. *)
 Module NoPrimParams <: PRIM_PARAMS.
-  Definition signature : PrimSig :=
-    {| prim := Datatypes.Empty_set;
-      pval := Datatypes.Empty_set;
-      perr := Datatypes.Empty_set |}.
-
+  Definition signature : PrimSig := noop_sig.
   #[local] Existing Instance signature.
 
-  Definition semantics : @PrimSem signature.
-  Proof.
-    refine {| psem := _ |}.
-    intros p _. destruct p.
-  Defined.
-
-  (* Question: For some reason, the following won't work *)
-  (*
-  Definition semantics : @PrimSem signature :=
-  {| psem := fun (p : prim) _ => match p with end |}.
-   *)
-
+  Definition semantics : @PrimSem signature := noop_sem.
   #[local] Existing Instance semantics.
 
   Definition apval := unit.

@@ -62,3 +62,22 @@ Class PrimSig :=
 
 Class PrimSem `{Σ : PrimSig} :=
   { psem : prim -> list (pshape pval) -> pout pval perr }.
+
+Section Noop.
+
+(* The trivial instance: a language without primitives. Usable with any
+   language parameterized by [PrimSig] / [PrimSem] (LambdaANF, LabeledANF, ...)
+   and by the analyses over them. *)
+Definition noop_sig : PrimSig :=
+  {| prim := Datatypes.Empty_set;
+     pval := Datatypes.Empty_set;
+     perr := Datatypes.Empty_set |}.
+
+(* Name the signature explicitly in [@prim noop_sig] (no instance is in scope
+   here, so a bare [prim] would not reduce), and ascribe the scrutinee: [match]
+   elaboration does not unfold the projection by itself, but the ascription is
+   checked up to conversion. *)
+Definition noop_sem : @PrimSem noop_sig :=
+  {| psem := fun (p : @prim noop_sig) _ => match (p : Datatypes.Empty_set) with end |}.
+
+End Noop.
