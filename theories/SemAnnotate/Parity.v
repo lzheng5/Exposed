@@ -111,7 +111,7 @@ Lemma div_class_sound n d :
   approx_pval (div_class (classify_nat n)) (NatSyntax.VNat (Nat.div n (S d))).
 Proof.
   destruct n as [|n].
-  - rewrite Nat.div_0_l by discriminate. now left.
+  - rewrite Nat.Div0.div_0_l. now left.
   - destruct (classify_nat (S n)) eqn:Hn; try apply approx_pval_top.
     exfalso; exact (classify_positive n Hn).
 Qed.
@@ -269,7 +269,7 @@ Module NatParityParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
       2 (Res (Tag li (Vconstr BT.tag_true []))).
   Proof.
     intros Hx.
-    eapply BStep_prim with (vs := [Tag lx (Vbase (Nat.VNat 0))])
+    eapply BStep_prim with (vs := [Tag lx (@Vbase signature (Nat.VNat 0))])
       (v := Tag li (Vconstr BT.tag_true [])).
     - simpl. now rewrite Hx.
     - reflexivity.

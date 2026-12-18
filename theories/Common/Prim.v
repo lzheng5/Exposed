@@ -175,7 +175,10 @@ Definition eval (p : NatSyntax.op) (vs : list (pshape NatSyntax.value))
 
 Definition signature : PrimSig :=
   {| prim := NatSyntax.op; pval := NatSyntax.value; perr := NatSyntax.error |}.
-Definition semantics : @PrimSem signature := {| psem := eval |}.
+
+(* Need to refine surface types to the underlying type *)
+Definition semantics : @PrimSem signature.
+Proof. refine {| psem := _ |}. cbn [prim pval perr signature]. exact eval. Defined.
 
 End NatPrim.
 
@@ -277,6 +280,7 @@ Definition eval (p : op) (vs : list (pshape value)) : pout value error :=
 
 Definition signature : PrimSig :=
   {| prim := op; pval := value; perr := error |}.
-Definition semantics : @PrimSem signature := {| psem := eval |}.
+Definition semantics : @PrimSem signature.
+Proof. refine {| psem := _ |}. cbn [prim pval perr signature]. exact eval. Defined.
 
 End ContractPrim.
