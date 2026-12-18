@@ -208,8 +208,8 @@ mentions `exp`. Two layers:
 
 - `prim`, the operators;
 - `pval`, concrete base values (integers, for the instances here), and
-  `bval`, abstract base values with a top element, with
-  `γ : bval → pval → Prop` (`γ top` = every value);
+  `apval`, abstract base values with a top element `aptop`, with
+  `approx_pval : apval → pval → Prop` (`approx_pval aptop` covers every base value);
 - `AAM`'s concrete semantics, over `cbstep`'s tagged values:
   `pstep : label → prim → list clval → Ok v | Fail f` (the label is `l_i`,
   for tagging a fresh result);
@@ -232,18 +232,18 @@ Module is allowed) if stacking functor arguments becomes awkward.
 
 ### Changes to the framework
 
-- `aval` gains `AVbase : label → bval → aval`, tagged with the introduction
+- `aval` gains `AVbase : label → apval → aval`, tagged with the introduction
   label `l_i`, so the interaction instance can say which site introduced a
   value a later primitive eliminates. Instances that don't care ignore the
   label. The relation keeps one shape:
-  `approx_val' A (AVbase l b) (CVbase n) := γ b n`.
+  `approx_val' A (AVbase l b) (CVbase n) := approx_pval b n`.
 - `cval` (and `val` in the language files) gains base values
   `CVbase : pval → cval`; `cres` gains a failure result `CFail f`.
 - For an operand returned unchanged, the abstract result must approximate
   the operand's actual tagged value, so `aprim` returns the operand's
   abstract value set.
 - **Open world.** Operands from outside the component are `AVtop`; `aprim`
-  must handle them (an arithmetic operator on `AVtop` yields `bval` top and
+  must handle them (an arithmetic operator on `AVtop` yields `aptop` and
   may fail). The foreign-value validation of `Cbstep_proj`
   (`c' <> c -> … ∈ ai_esc A'`) carries over to operands.
 - **Infinite-height domains are free.** `acheck` checks a result rather than
@@ -301,7 +301,7 @@ reshapes the existing interaction proofs into the interaction instance.
 
 The minimum the paper needs: show how primitives are abstracted.
 
-- `bval`: `⊥ | Even | Odd | Int | ⊤`, or a product with integer-ness if it
+- `apval`: `⊥ | Even | Odd | Int | ⊤`, or a product with integer-ness if it
   is shared with contracts (Step 4).
 - Abstract arithmetic: `even + odd = odd`, `x + 1` flips parity, and so on,
   each with its soundness obligation.
