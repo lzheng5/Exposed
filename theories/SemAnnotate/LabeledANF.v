@@ -23,8 +23,9 @@ Export Prim.
      labels"): [we] is where every operand is eliminated, [wi] is where the
      result is introduced. A primitive does both, and one label would merge
      the two roles;
-   - a fresh base value produced by a primitive is tagged with [wi]; [we] has
-     no effect on the semantics, it only identifies the elimination site;
+   - a fresh base value or nullary constructor produced by a primitive is
+     tagged with [wi]; [we] identifies the elimination site but has no
+     effect on the semantics;
    - an operand returned unchanged ([PArg j]) keeps the label it already has;
    - [Err] is a result, as in ANF.v. *)
 
@@ -119,7 +120,7 @@ Definition wshape (v : wval) : pshape pval :=
   | TAG _ _ v => shape v
   end.
 
-(* [w] is the label of the primitive call, given to a fresh base value.
+(* [w] is the introduction label of a fresh primitive result.
    [inl v]: the result value; [inr fl]: failure.
    [None] only when [psem] picks an operand index that is out of range. *)
 Definition pstep (w : label) (p : prim) (vs : list wval) : option (wval + perr) :=
@@ -127,6 +128,7 @@ Definition pstep (w : label) (p : prim) (vs : list wval) : option (wval + perr) 
   | PBase n => Some (inl (Tag w (Vbase n)))
   | PArg j => option_map inl (nth_error vs j)
   | PErr fl => Some (inr fl)
+  | PConstr0 t => Some (inl (Tag w (Vconstr t nil)))
   end.
 
 (* Result *)
@@ -1350,13 +1352,14 @@ Proof.
   intros Hvs Hp.
   unfold pstep in Hp.
   revert Hp.
-  destruct (psem p (map wshape vs)) as [n | j | fl]; simpl; intros Hp.
+  destruct (psem p (map wshape vs)) as [n | j | fl | t]; simpl; intros Hp.
   - inv Hp.
     constructor; constructor.
   - revert Hp.
     destruct (nth_error vs j) as [u |] eqn:Hn; simpl; intros Hp; inv Hp.
     eapply Forall_nth_error; eauto.
   - discriminate.
+  - inv Hp; constructor; constructor.
 Qed.
 
 Lemma bstep_wf_res {Γ ρ e c r} :
@@ -1969,7 +1972,7 @@ Proof.
   unfold pstep in *.
   rewrite <- (val_eqv_wshape_Forall Hvs).
   revert Hp.
-  destruct (psem p (map wshape vs1)) as [n | j | fl]; simpl; intros Hp.
+  destruct (psem p (map wshape vs1)) as [n | j | fl | t]; simpl; intros Hp.
   - inv Hp.
     eexists; split; [reflexivity |].
     constructor; constructor.
@@ -1978,6 +1981,9 @@ Proof.
     destruct (Forall2_nth_error Hn1 Hvs) as [u2 [Hn2 Hu]].
     exists u2; rewrite Hn2; split; [reflexivity | exact Hu].
   - discriminate.
+  - inv Hp.
+    eexists; split; [reflexivity |].
+    constructor; constructor.
 Qed.
 
 Lemma pstep_eqv_inr {w p vs1 vs2 fl} :
@@ -1989,11 +1995,12 @@ Proof.
   unfold pstep in *.
   rewrite <- (val_eqv_wshape_Forall Hvs).
   revert Hp.
-  destruct (psem p (map wshape vs1)) as [n | j | f]; simpl; intros Hp.
+  destruct (psem p (map wshape vs1)) as [n | j | f | t]; simpl; intros Hp.
   - discriminate.
   - revert Hp.
     destruct (nth_error vs1 j) as [u1 |] eqn:Hn1; simpl; intros Hp; try discriminate.
   - exact Hp.
+  - discriminate.
 Qed.
 
 Lemma bstep_env_eqv_l {Γ ρ1 ρ2 e c r1}:

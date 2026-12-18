@@ -62,11 +62,16 @@ Out of scope for now (see [Later](#later)):
 - **Primitives see only the shape of their operands** (decided for `LambdaANF`,
   see [Status](#status-lambdaanf)): the whole of a base value, the tag and
   arity of a constructor value, and the arity of a closure. A primitive returns a fresh base
-  value, one of its operands unchanged, or a failure. This is forced by the
+  value, a nullary constructor, one of its operands unchanged, or a failure. This is forced by the
   logical relation: `V` relates closures only by their behavior (and arity),
   so a primitive that looked inside a closure would not respect `V`. In
   return, compatibility with `V` is a theorem (`pstep_V`) rather than a
   per-instance obligation.
+- **Boolean results use nullary constructors.** `IsEven`, `IsOdd`, and
+  `IsZero` return `PConstr0`, so ordinary `Ecase` can branch on them. `BOOL_TAGS`
+  supplies distinct true and false tags. Use the same tag module throughout a
+  linked program and reserve those tags for booleans. A nullary result has no
+  constructor fields to allocate.
 
 | Instance              | `prim`                         | Abstract values | Observation                      |
 |-----------------------|--------------------------------|-----------------|----------------------------------|
@@ -157,7 +162,7 @@ Taking tagged values lets `pstep`:
 - inspect any operand, not only base values (`Mon int?` must fail on a
   closure);
 - return an operand unchanged, keeping its tag (identity-like primitives);
-- build a fresh base value tagged at the introduction site.
+- build a fresh base value or a nullary constructor tagged at the introduction site.
 
 A `Context` can be declared partway through a Section, after the value
 inductive, so `pstep : label → prim → list wval → …` (a web instead of a
@@ -258,10 +263,11 @@ Every proof that destructs `aval` is touched once.
 checked in Coq). This is the unlabelled language, so `Eprim x p ys k` carries
 no labels.
 
-- `PrimSem` supplies `psem : prim → list (pshape pval) → pout pval pfail`,
+- `PrimSem` supplies `psem : prim → list (pshape pval) → pout pval perr`,
   where `pshape` is `SBase n | SConstr c arity | SFun arity` and `pout` is
-  `PBase n | PArg j | PFail f`. `pstep` is derived from it: `PArg j` returns
-  operand `j` unchanged.
+  `PBase n | PArg j | PErr f | PConstr0 t`. `pstep` is derived from it:
+  `PArg j` returns operand `j` unchanged, and `PConstr0 t` makes a constructor
+  with tag `t` and no fields.
 - `val` gains `Vbase`, `res` gains `Fail`. A call whose body fails propagates
   the failure (`BStep_letapp_Fail`).
 - Value relation: `Vbase n1 ~ Vbase n2` iff `n1 = n2`, and `Fail f1 ~ Fail f2`

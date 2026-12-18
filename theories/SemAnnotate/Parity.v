@@ -1,6 +1,6 @@
 From Coq Require Import Arith.PeanoNat Lists.List Sets.Ensembles.
 From Common Require Import Prim.
-From SemAnnotate Require Import AAM.
+From SemAnnotate Require Import AAM LabeledANF.
 
 Import ListNotations.
 
@@ -51,9 +51,9 @@ Proof. destruct (classify_nat n); reflexivity. Qed.
 
 Lemma test_by_class t n m :
   classify_nat n = classify_nat m ->
-  NatPrim.test_nat t n = NatPrim.test_nat t m.
+  NatSyntax.test_nat t n = NatSyntax.test_nat t m.
 Proof.
-  intros H. destruct t; cbn [NatPrim.test_nat].
+  intros H. destruct t; cbn [NatSyntax.test_nat].
   - now rewrite !even_from_class, H.
   - now rewrite !even_from_class, H.
   - now rewrite !zero_from_class, H.
@@ -74,49 +74,45 @@ Qed.
 
 Inductive base :=
 | ANat : nat_class -> base
-| ABool : bool -> base
 | ATop : base.
 
-Definition abstract_base (v : NatPrim.value) : base :=
+Definition abstract_base (v : NatSyntax.value) : base :=
   match v with
-  | NatPrim.VNat n => ANat (classify_nat n)
-  | NatPrim.VBool b => ABool b
+  | NatSyntax.VNat n => ANat (classify_nat n)
   end.
 
-Definition approx_pval (b : base) (v : NatPrim.value) : Prop :=
+Definition approx_pval (b : base) (v : NatSyntax.value) : Prop :=
   b = abstract_base v \/ b = ATop.
 
 Lemma approx_pval_top v : approx_pval ATop v.
 Proof. now right. Qed.
 
-(* One representative per base class. These primitives cannot distinguish
-   non-base shapes except to reject them, so one closure represents them all.
+(* One representative per base class. Arithmetic and natural-number
+   monitors reject all non-base shapes, including boolean constructors, so
+   one closure represents them all as inputs to these operations.
    [Some (SBase ATop)] can be any base value; [None] can also be non-base. *)
-Definition all_base_reps : list (pshape NatPrim.value) :=
-  [SBase (NatPrim.VNat 0); SBase (NatPrim.VNat 2); SBase (NatPrim.VNat 1);
-   SBase (NatPrim.VBool false); SBase (NatPrim.VBool true)].
+Definition all_base_reps : list (pshape NatSyntax.value) :=
+  [SBase (NatSyntax.VNat 0); SBase (NatSyntax.VNat 2); SBase (NatSyntax.VNat 1)].
 
-Definition base_reps (b : base) : list (pshape NatPrim.value) :=
+Definition base_reps (b : base) : list (pshape NatSyntax.value) :=
   match b with
-  | ANat k => [SBase (NatPrim.VNat (nat_rep k))]
-  | ABool v => [SBase (NatPrim.VBool v)]
+  | ANat k => [SBase (NatSyntax.VNat (nat_rep k))]
   | ATop => all_base_reps
   end.
 
-Definition representatives (a : option (pshape base)) : list (pshape NatPrim.value) :=
+Definition representatives (a : option (pshape base)) : list (pshape NatSyntax.value) :=
   match a with
   | None => all_base_reps ++ [SFun 0]
   | Some (SBase b) => base_reps b
   | Some _ => [SFun 0]
   end.
 
-Definition normalize_base (v : NatPrim.value) : NatPrim.value :=
+Definition normalize_base (v : NatSyntax.value) : NatSyntax.value :=
   match v with
-  | NatPrim.VNat n => NatPrim.VNat (nat_rep (classify_nat n))
-  | NatPrim.VBool b => NatPrim.VBool b
+  | NatSyntax.VNat n => NatSyntax.VNat (nat_rep (classify_nat n))
   end.
 
-Definition normalize_shape (s : pshape NatPrim.value) : pshape NatPrim.value :=
+Definition normalize_shape (s : pshape NatSyntax.value) : pshape NatSyntax.value :=
   match s with
   | SBase v => SBase (normalize_base v)
   | _ => SFun 0
@@ -128,9 +124,8 @@ Lemma base_rep_covered b v :
 Proof.
   intros [-> | ->].
   - destruct v; left; reflexivity.
-  - destruct v as [n | b]; cbn [normalize_base].
-    + destruct (classify_nat n); simpl; auto 6.
-    + destruct b; simpl; auto 6.
+  - destruct v as [n]; cbn [normalize_base].
+    destruct (classify_nat n); simpl; auto.
 Qed.
 
 Lemma shape_rep_covered a s :
@@ -150,27 +145,28 @@ Proof.
     + right. now left.
 Qed.
 
-Definition abstract_out {F} (o : pout NatPrim.value F) : pout base F :=
+Definition abstract_out {F} (o : pout NatSyntax.value F) : pout base F :=
   match o with
   | PBase v => PBase (abstract_base v)
   | PArg j => PArg j
   | PErr f => PErr f
+  | PConstr0 t => PConstr0 t
   end.
 
-Lemma abstract_out_sound {F} (o : pout NatPrim.value F) :
+Lemma abstract_out_sound {F} (o : pout NatSyntax.value F) :
   approx_pout approx_pval (abstract_out o) o.
-Proof. destruct o; [now left | reflexivity | reflexivity]. Qed.
+Proof. destruct o; try reflexivity; now left. Qed.
 
 (* Evaluate on a finite set of representative tuples, then classify the
    answers. Each client proves that normalization preserves its outcomes. *)
-Definition transfer {P F} (eval : P -> list (pshape NatPrim.value) -> pout NatPrim.value F)
+Definition transfer {P F} (eval : P -> list (pshape NatSyntax.value) -> pout NatSyntax.value F)
     (p : P) (avs : list (option (pshape base))) : Ensemble (pout base F) :=
   fun ao => exists reps,
     Forall2 (fun a s => List.In s (representatives a)) avs reps /\
     ao = abstract_out (eval p reps).
 
 Lemma transfer_sound {P F}
-    (eval : P -> list (pshape NatPrim.value) -> pout NatPrim.value F)
+    (eval : P -> list (pshape NatSyntax.value) -> pout NatSyntax.value F)
     (Hnorm : forall p vs,
       abstract_out (eval p (map normalize_shape vs)) = abstract_out (eval p vs))
     p avs vs :
@@ -187,39 +183,70 @@ Proof.
   - apply abstract_out_sound.
 Qed.
 
-Lemma eval_arith_normalize p vs :
-  abstract_out (NatPrim.eval p (map normalize_shape vs)) =
-  abstract_out (NatPrim.eval p vs).
-Proof.
-  destruct p as [n | t |].
-  - destruct vs; reflexivity.
-  - destruct vs as [|s [|s' vs]]; try reflexivity.
-    all: destruct s as [[n | b] | tag k | k]; try reflexivity.
-    cbn [map normalize_shape normalize_base NatPrim.eval abstract_out abstract_base].
-    now rewrite (test_by_class t _ _ (classify_rep n)).
-  - destruct vs as [|s [|s' [|s'' vs]]]; try reflexivity.
-    all: destruct s as [[n | b] | tag k | k]; try reflexivity.
-    all: destruct s' as [[m | b'] | tag' k' | k']; try reflexivity.
-    cbn [map normalize_shape normalize_base NatPrim.eval abstract_out abstract_base].
-    now rewrite (add_by_class _ _ _ _ (classify_rep n) (classify_rep m)).
-Qed.
-
 End NatParityDomain.
 
-Module NatParityParams <: PRIM_PARAMS.
-  Definition signature := NatPrim.signature.
-  Definition semantics : @PrimSem signature := NatPrim.semantics.
+Module NatParityParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
+  Module Nat := NatPrim BT.
+  Import NatParityDomain.
+
+  Lemma eval_arith_normalize p vs :
+    abstract_out (Nat.eval p (map normalize_shape vs)) =
+    abstract_out (Nat.eval p vs).
+  Proof.
+    destruct p as [n | t |].
+    - destruct vs; reflexivity.
+    - destruct vs as [|s [|s' vs]]; try reflexivity.
+      all: destruct s as [[n] | tag k | k]; try reflexivity.
+      cbn [map normalize_shape normalize_base Nat.eval abstract_out abstract_base].
+      now rewrite (test_by_class t _ _ (classify_rep n)).
+    - destruct vs as [|s [|s' [|s'' vs]]]; try reflexivity.
+      all: destruct s as [[n] | tag k | k]; try reflexivity.
+      all: destruct s' as [[m] | tag' k' | k']; try reflexivity.
+      cbn [map normalize_shape normalize_base Nat.eval abstract_out abstract_base].
+      now rewrite (add_by_class _ _ _ _ (classify_rep n) (classify_rep m)).
+  Qed.
+
+  Definition signature := Nat.signature.
+  Definition semantics : @PrimSem signature := Nat.semantics.
   Definition apval := NatParityDomain.base.
   Definition aptop := NatParityDomain.ATop.
   Definition approx_pval := NatParityDomain.approx_pval.
   Definition approx_pval_top := NatParityDomain.approx_pval_top.
-  Definition apsem := NatParityDomain.transfer NatPrim.eval.
+  Definition apsem := NatParityDomain.transfer Nat.eval.
 
   Lemma apsem_sound p avs vs :
     Forall2 (approx_pshape approx_pval) avs vs ->
     exists o, apsem p avs o /\ approx_pout approx_pval o (@psem signature semantics p vs).
   Proof.
-    exact (NatParityDomain.transfer_sound NatPrim.eval
-      NatParityDomain.eval_arith_normalize p avs vs).
+    exact (NatParityDomain.transfer_sound Nat.eval eval_arith_normalize p avs vs).
+  Qed.
+
+  Example even_zero_abstract :
+    apsem Nat.IsEven [Some (SBase (ANat Zero))] (PConstr0 BT.tag_true).
+  Proof.
+    exists [SBase (Nat.VNat 0)]; split; [|reflexivity].
+    constructor; [now left | constructor].
+  Qed.
+
+  #[local] Existing Instance signature.
+  #[local] Existing Instance semantics.
+
+  Example even_zero_takes_true_branch (ρ : env) x y lx li le lc :
+    M.get x ρ = Some (Tag lx (Vbase (Nat.VNat 0))) ->
+    bstep ρ
+      (Eprim y li le Nat.IsEven [x]
+        (Ecase y lc [(BT.tag_true, Eret y); (BT.tag_false, Eret x)]))
+      2 (Res (Tag li (Vconstr BT.tag_true []))).
+  Proof.
+    intros Hx.
+    eapply BStep_prim with (vs := [Tag lx (Vbase (Nat.VNat 0))])
+      (v := Tag li (Vconstr BT.tag_true [])).
+    - simpl. now rewrite Hx.
+    - reflexivity.
+    - apply BStepF_Step.
+      eapply BStep_case with (t := BT.tag_true) (vs := []) (w' := li).
+      + apply M.gss.
+      + constructor.
+      + apply BStepF_Step. apply BStep_ret. apply M.gss.
   Qed.
 End NatParityParams.

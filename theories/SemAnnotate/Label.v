@@ -1094,7 +1094,7 @@ Proof.
   unfold A1.pstep.
   rewrite <- (V_wshape_Forall Hvs).
   revert Hp.
-  destruct (psem p (map A0.shape vs1)) as [n | j | fl]; simpl; intros Hp.
+  destruct (psem p (map A0.shape vs1)) as [n | j | fl | t]; simpl; intros Hp.
   - inv Hp.
     eexists; split; [reflexivity |].
     destruct i; simpl; reflexivity.
@@ -1103,6 +1103,9 @@ Proof.
     destruct (Forall2_nth_error Hn1 Hvs) as [u2 [Hn2 Hu]].
     exists u2; rewrite Hn2; split; [reflexivity | exact Hu].
   - discriminate.
+  - inv Hp.
+    eexists; split; [reflexivity |].
+    destruct i; simpl; split; [reflexivity | reflexivity | reflexivity | constructor].
 Qed.
 
 Lemma pstep_V_inr {i p vs1 vs2 fl} l :
@@ -1115,11 +1118,12 @@ Proof.
   unfold A1.pstep.
   rewrite <- (V_wshape_Forall Hvs).
   revert Hp.
-  destruct (psem p (map A0.shape vs1)) as [n | j | f]; simpl; intros Hp.
+  destruct (psem p (map A0.shape vs1)) as [n | j | f | t]; simpl; intros Hp.
   - discriminate.
   - revert Hp.
     destruct (nth_error vs1 j) as [u1 |] eqn:Hn1; simpl; intros Hp; try discriminate.
   - inv Hp. auto.
+  - discriminate.
 Qed.
 
 (* The introduction label [li] tags a fresh result; the elimination label [le]

@@ -362,7 +362,7 @@ Proof.
   unfold pstep in *.
   rewrite <- Hs.
   revert Hp.
-  destruct (psem p (map shape vs1)) as [n | j | f]; intros Hp; simpl in Hp.
+  destruct (psem p (map shape vs1)) as [n | j | f | t]; intros Hp; simpl in Hp.
   - inv Hp.
     exists (inl (Vbase n)); split; auto.
     rewrite V_eq; exact eq_refl.
@@ -372,6 +372,9 @@ Proof.
     exists (inl v2); split; auto.
   - inv Hp.
     exists (inr f); split; auto.
+  - inv Hp.
+    exists (inl (Vconstr t nil)); split; [reflexivity |].
+    rewrite V_eq; split; [reflexivity | constructor].
 Qed.
 
 (* Compatibility Lemmas *)

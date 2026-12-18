@@ -135,6 +135,7 @@ Definition approx_pout {B V F} (approx_pval : B -> V -> Prop)
   | PBase b, PBase n => approx_pval b n
   | PArg j, PArg j' => j = j'
   | PErr f, PErr f' => f = f'
+  | PConstr0 t, PConstr0 t' => t = t'
   | _, _ => False
   end.
 
@@ -149,9 +150,9 @@ Module Type PRIM_PARAMS.
   Parameter approx_pval : apval -> pval -> Prop.
   Axiom approx_pval_top : forall n, approx_pval aptop n.
 
-  (* Return an abstract base value, an operand index, or an error. Keeping
-     operand indices lets the framework preserve the full abstract value and
-     its introduction label without exposing closures to the operator. *)
+  (* Return an abstract base value, a nullary constructor tag, an operand
+     index, or an error. Keeping operand indices lets the framework preserve
+     the full abstract value and its label without exposing closures. *)
   Parameter apsem : prim -> list (option (pshape apval)) -> Ensemble (pout apval perr).
 
   Axiom apsem_sound :
@@ -291,12 +292,14 @@ Definition ashape (av : aval) : option (pshape apval) :=
 Definition afailures := Ensemble (label * perr)%type.
 
 (* Lift outcomes back to tagged abstract values. An error is recorded at
-   the elimination site; only a fresh base value gets the introduction label. *)
+   the elimination site; fresh results get the introduction label. Nullary
+   constructors have no field addresses. *)
 Definition aprim (li le : label) (p : prim) (avs : list aval) : avals * afailures :=
   let outs := apsem p (map ashape avs) in
   (fun av =>
      (exists b, av = AVbase li b /\ (PBase b \in outs)) \/
-     (exists j, nth_error avs j = Some av /\ (PArg j \in outs)),
+     (exists j, nth_error avs j = Some av /\ (PArg j \in outs)) \/
+     (exists t, av = AVconstr li t [] /\ (PConstr0 t \in outs)),
    fun err => exists fl, err = (le, fl) /\ (PErr fl \in outs)).
 
 (* The widened global value store. *)
@@ -588,6 +591,7 @@ Definition cpstep (A : analysis_result) (c : color) (li : label)
   | PBase n => Some (inl (CTag A c li (CVbase n)))
   | PArg j => option_map inl (nth_error vs j)
   | PErr fl => Some (inr fl)
+  | PConstr0 t => Some (inl (CTag A c li (CVconstr t [] [])))
   end.
 
 (* Environment *)
@@ -877,11 +881,12 @@ Lemma cpstep_cescaped {A c li p vs v} :
   cescaped c v.
 Proof.
   intros Hvs Hp; unfold cpstep in Hp.
-  destruct (psem p (map cshape vs)) as [n | j | fl].
+  destruct (psem p (map cshape vs)) as [n | j | fl | t].
   - inversion Hp; apply cescaped_defining.
   - destruct (nth_error vs j) as [v'|] eqn:Hnth; inversion Hp; subst.
     exact (Forall_nth_error Hnth Hvs).
   - discriminate.
+  - inversion Hp; apply cescaped_defining.
 Qed.
 
 Definition cescaped_env (c : color) (Γ : vars) (ρ : cenv) : Prop :=
@@ -2229,20 +2234,24 @@ Proof.
   intros Hargs Hstep.
   destruct (@apsem_sound p _ _ (prim_args_shapes Hargs)) as [out [Hin Hout]].
   unfold cpstep in Hstep.
-  destruct (psem p (map cshape vs)) as [n | j | fl].
-  - destruct out as [b | j' | fl']; simpl in Hout; try contradiction.
+  destruct (psem p (map cshape vs)) as [n | j | fl | t].
+  - destruct out as [b | j' | fl' | t']; simpl in Hout; try contradiction.
     inversion Hstep; subst v; simpl; split.
     + intros _; left; exists b; split; [| exact Hout].
       left; exists b; auto.
     + intros Hneq; contradiction.
-  - destruct out as [b | j' | fl']; simpl in Hout; try contradiction.
+  - destruct out as [b | j' | fl' | t']; simpl in Hout; try contradiction.
     subst j'.
     destruct (nth_error vs j) as [v'|] eqn:Hnth; inversion Hstep; subst v'.
     assert (Hrev : Forall2 (fun v av => prim_arg A c av v) vs avs).
     { clear - Hargs. induction Hargs; constructor; assumption. }
     destruct (Forall2_nth_error Hnth Hrev) as [av [Hav [_ Hcopy]]].
-    apply Hcopy; right; exists j; auto.
+    apply Hcopy; right; left; exists j; auto.
   - discriminate.
+  - destruct out as [b | j' | fl' | t']; simpl in Hout; try contradiction.
+    subst t'. inversion Hstep; subst v; simpl; split.
+    + intros _; left. right; right; exists t; auto.
+    + intros Hneq; contradiction.
 Qed.
 
 Lemma aprim_err_sound {A c li le p avs vs fl} :
@@ -2253,12 +2262,13 @@ Proof.
   intros Hargs Hstep.
   destruct (@apsem_sound p _ _ (prim_args_shapes Hargs)) as [out [Hin Hout]].
   unfold cpstep in Hstep.
-  destruct (psem p (map cshape vs)) as [n | j | fl'].
+  destruct (psem p (map cshape vs)) as [n | j | fl' | t].
   - discriminate.
   - destruct (nth_error vs j); discriminate.
   - inversion Hstep; subst fl'.
-    destruct out as [b | j | fl']; simpl in Hout; try contradiction.
+    destruct out as [b | j | fl' | t']; simpl in Hout; try contradiction.
     subst fl'; exists fl; auto.
+  - discriminate.
 Qed.
 
 Lemma wf_cres_wf_cval {Θ v} :
@@ -2284,11 +2294,12 @@ Lemma cpstep_wf_cval {Θ A c li p vs v} :
   wf_cval Θ v.
 Proof.
   intros HΘ Hvs Hp; unfold cpstep in Hp.
-  destruct (psem p (map cshape vs)) as [n | j | fl].
+  destruct (psem p (map cshape vs)) as [n | j | fl | t].
   - inversion Hp; subst v; constructor; [exact HΘ | constructor].
   - destruct (nth_error vs j) as [v'|] eqn:Hnth; inversion Hp; subst.
     exact (Forall_nth_error Hnth Hvs).
   - discriminate.
+  - inversion Hp; subst v; constructor; [exact HΘ | constructor].
 Qed.
 
 (* `wf_cenv` is preserved by the environment operations of the semantics *)
@@ -2926,7 +2937,7 @@ Section LRBase.
   Proof.
     intros Hvs Hp.
     unfold pstep in Hp; unfold cpstep; rewrite <- (V_shapes Hvs).
-    destruct (psem p (map wshape vs1)) as [n | j | fl].
+    destruct (psem p (map wshape vs1)) as [n | j | fl | t].
     - inversion Hp; subst o.
       exists (CTag (θ c) c li (CVbase n)); split; [reflexivity |].
       destruct i; simpl; refine (conj _ (conj _ (conj eq_refl eq_refl))).
@@ -2935,6 +2946,12 @@ Section LRBase.
       destruct (Forall2_nth_error Hnth Hvs) as [v2 [Hnth2 HV]].
       rewrite Hnth2; exists v2; auto.
     - inversion Hp; reflexivity.
+    - inversion Hp; subst o.
+      exists (CTag (θ c) c li (CVconstr t [] [])); split; [reflexivity |].
+      destruct i; simpl.
+      all: split; [constructor; constructor |].
+      all: split; [constructor; [reflexivity | constructor] |].
+      all: repeat split; constructor.
   Qed.
 
   (* Lemmas about [wf_cval], [wf_cres], and [wf_cenv] *)

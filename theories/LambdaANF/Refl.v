@@ -312,7 +312,7 @@ Proof.
   pose proof (V_shape_Forall HF) as Hs.
   unfold pstep in *.
   rewrite <- Hs.
-  destruct (psem p (map shape vs1)) as [n | j | f]; simpl in Hp.
+  destruct (psem p (map shape vs1)) as [n | j | f | t]; simpl in Hp.
   - inv Hp.
     exists (inl (Vbase n)); split; auto.
     destruct i; simpl; reflexivity.
@@ -322,6 +322,9 @@ Proof.
     exists (inl v2); split; auto.
   - inv Hp.
     exists (inr f); split; auto.
+  - inv Hp.
+    exists (inl (Vconstr t nil)); split; [reflexivity |].
+    destruct i; simpl; split; [reflexivity | reflexivity | reflexivity | constructor].
 Qed.
 
 Lemma R_err p :

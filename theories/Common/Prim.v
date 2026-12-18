@@ -1,5 +1,6 @@
 From Coq Require Import Lists.List.
 From Coq Require Import Arith.PeanoNat.
+From Coq Require Import PArith.BinPos.
 
 From Common Require Import Base.
 
@@ -25,10 +26,10 @@ Import ListNotations.
 
    A primitive only sees the *shape* of its operands: a base value in full, a
    constructor value's tag and arity, a closure's arity. It answers with a
-   fresh base value, one of its operands unchanged (identity-like primitives,
-   e.g. a monitor on success), or a failure. Because related values have the
-   same shape, every instance is automatically compatible with the logical
-   relation (see [pstep_V] in Refl.v), with no per-instance obligation.
+   fresh base value, a nullary constructor, one of its operands unchanged,
+   or a failure. A nullary constructor has no fields to allocate. Because
+   related values have the same shape, every instance is automatically
+   compatible with the logical relation (see [pstep_V] in Refl.v).
 
    No higher-order primitives. [psem] is a pure function on shapes: it can test
    that an operand is a closure (and its arity), or return it unchanged, but it
@@ -52,11 +53,13 @@ Arguments SFun {pval} _.
 Inductive pout (pval perr : Type) : Type :=
 | PBase : pval -> pout pval perr     (* a fresh base value *)
 | PArg : nat -> pout pval perr         (* the j-th operand, unchanged *)
-| PErr : perr -> pout pval perr.   (* failure *)
+| PErr : perr -> pout pval perr     (* failure *)
+| PConstr0 : ctor_tag -> pout pval perr.
 
 Arguments PBase {pval perr} _.
 Arguments PArg {pval perr} _.
 Arguments PErr {pval perr} _.
+Arguments PConstr0 {pval perr} _.
 
 Class PrimSig :=
   { prim : Type;
@@ -81,11 +84,48 @@ Definition semantics : @PrimSem signature :=
 
 End NoPrim.
 
-Module NatPrim.
+(* Use the same pair throughout a linked program. The frontend reserves the
+   tags for booleans; distinctness here only distinguishes true from false. *)
+Module Type BOOL_TAGS.
+  Parameter tag_true : ctor_tag.
+  Parameter tag_false : ctor_tag.
+  Axiom tag_bool_distinct : tag_true <> tag_false.
+End BOOL_TAGS.
 
-Inductive value :=
-| VNat : nat -> value
-| VBool : bool -> value.
+Module BoolCodec (BT : BOOL_TAGS).
+
+Definition tag_of_bool (b : bool) : ctor_tag :=
+  if b then BT.tag_true else BT.tag_false.
+
+Definition pout_of_bool {V F} (b : bool) : pout V F :=
+  PConstr0 (tag_of_bool b).
+
+Definition bool_of_pshape {V} (s : pshape V) : option bool :=
+  match s with
+  | SConstr t 0 =>
+      if Pos.eqb t BT.tag_true then Some true
+      else if Pos.eqb t BT.tag_false then Some false
+      else None
+  | _ => None
+  end.
+
+Lemma bool_of_pshape_tag {V} b :
+  @bool_of_pshape V (SConstr (tag_of_bool b) 0) = Some b.
+Proof.
+  assert (Hneq : Pos.eqb BT.tag_false BT.tag_true = false).
+  { apply Pos.eqb_neq. intro H. apply BT.tag_bool_distinct. now symmetry. }
+  destruct b; cbn [tag_of_bool bool_of_pshape].
+  - now rewrite Pos.eqb_refl.
+  - now rewrite Hneq, Pos.eqb_refl.
+Qed.
+
+End BoolCodec.
+
+(* The syntax and base values do not depend on the encoding of booleans.
+   The arithmetic and contract packages can thus share these types. *)
+Module NatSyntax.
+
+Inductive value := VNat : nat -> value.
 
 Inductive test := Even | Odd | Zero.
 
@@ -105,22 +145,32 @@ Definition IsEven := Test Even.
 Definition IsOdd := Test Odd.
 Definition IsZero := Test Zero.
 
-Inductive error := BadOperands.
+Inductive error := BadNatOperands.
 
-Definition eval (p : op) (vs : list (pshape value)) : pout value error :=
+End NatSyntax.
+
+Module NatPrim (BT : BOOL_TAGS).
+Include NatSyntax.
+Include BoolCodec BT.
+
+Definition eval (p : NatSyntax.op) (vs : list (pshape NatSyntax.value))
+    : pout NatSyntax.value NatSyntax.error :=
   match p, vs with
-  | Lit n, [] => PBase (VNat n)
-  | Test t, [SBase (VNat n)] => PBase (VBool (test_nat t n))
-  | Add, [SBase (VNat n); SBase (VNat m)] => PBase (VNat (n + m))
-  | _, _ => PErr BadOperands
+  | NatSyntax.Lit n, [] => PBase (NatSyntax.VNat n)
+  | NatSyntax.Test t, [SBase (NatSyntax.VNat n)] => pout_of_bool (NatSyntax.test_nat t n)
+  | NatSyntax.Add, [SBase (NatSyntax.VNat n); SBase (NatSyntax.VNat m)] =>
+      PBase (NatSyntax.VNat (n + m))
+  | _, _ => PErr NatSyntax.BadNatOperands
   end.
 
-Definition signature : PrimSig := {| prim := op; pval := value; perr := error |}.
+Definition signature : PrimSig :=
+  {| prim := NatSyntax.op; pval := NatSyntax.value; perr := NatSyntax.error |}.
 Definition semantics : @PrimSem signature := {| psem := eval |}.
 
 End NatPrim.
 
-Module ContractPrim.
+Module ContractPrim (BT : BOOL_TAGS).
+Module Nat := NatPrim BT.
 
 (* A party can name a component, but need not be the owner of the monitor.
    The semantics of [Eprim] attaches the monitor's elimination site to an
@@ -129,10 +179,10 @@ Definition party := nat.
 
 Inductive flat :=
 | IsNat : flat
-| Satisfies : NatPrim.test -> flat.
+| Satisfies : Nat.test -> flat.
 
 Inductive op :=
-| Arith : NatPrim.op -> op
+| Arith : Nat.op -> op
 | Mon : flat -> party -> op.
 
 Inductive error :=
@@ -142,32 +192,33 @@ Inductive error :=
 Definition accepts (c : flat) (n : nat) : bool :=
   match c with
   | IsNat => true
-  | Satisfies t => NatPrim.test_nat t n
+  | Satisfies t => Nat.test_nat t n
   end.
 
-Definition lift_arith {B} (o : pout B NatPrim.error) : pout B error :=
+Definition lift_arith {B} (o : pout B Nat.error) : pout B error :=
   match o with
   | PBase b => PBase b
   | PArg j => PArg j
   | PErr _ => PErr BadOperands
+  | PConstr0 t => PConstr0 t
   end.
 
-Definition eval (p : op) (vs : list (pshape NatPrim.value)) : pout NatPrim.value error :=
+Definition eval (p : op) (vs : list (pshape Nat.value)) : pout Nat.value error :=
   match p with
-  | Arith a => lift_arith (NatPrim.eval a vs)
+  | Arith a => lift_arith (Nat.eval a vs)
   | Mon c q =>
       match vs with
-      | [SBase (NatPrim.VNat n)] =>
+      | [SBase (Nat.VNat n)] =>
           (* Copy the passing natural at the monitor's introduction site so
              the analysis can refine it even if the operand was [AVtop]. *)
-          if accepts c n then PBase (NatPrim.VNat n) else PErr (Blame q)
+          if accepts c n then PBase (Nat.VNat n) else PErr (Blame q)
       | [_] => PErr (Blame q)
       | _ => PErr BadOperands
       end
   end.
 
 Definition signature : PrimSig :=
-  {| prim := op; pval := NatPrim.value; perr := error |}.
+  {| prim := op; pval := Nat.value; perr := error |}.
 Definition semantics : @PrimSem signature := {| psem := eval |}.
 
 End ContractPrim.

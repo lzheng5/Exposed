@@ -106,6 +106,7 @@ Definition pstep (p : prim) (vs : list val) : option (val + perr) :=
   | PBase n => Some (inl (Vbase n))
   | PArg j => option_map inl (nth_error vs j)
   | PErr f => Some (inr f)
+  | PConstr0 t => Some (inl (Vconstr t nil))
   end.
 
 (* Result *)
