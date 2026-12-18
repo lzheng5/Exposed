@@ -183,11 +183,11 @@ Inductive flat :=
 
 Inductive op :=
 | Arith : Nat.op -> op
-| Mon : flat -> party -> op.
+| Mon (c : flat) (who : party).
 
 Inductive error :=
 | BadOperands : error
-| Blame : party -> error.
+| Blame (who : party).
 
 Definition accepts (c : flat) (n : nat) : bool :=
   match c with
@@ -206,13 +206,13 @@ Definition lift_arith {B} (o : pout B Nat.error) : pout B error :=
 Definition eval (p : op) (vs : list (pshape Nat.value)) : pout Nat.value error :=
   match p with
   | Arith a => lift_arith (Nat.eval a vs)
-  | Mon c q =>
+  | Mon c who =>
       match vs with
       | [SBase (Nat.VNat n)] =>
           (* Copy the passing natural at the monitor's introduction site so
              the analysis can refine it even if the operand was [AVtop]. *)
-          if accepts c n then PBase (Nat.VNat n) else PErr (Blame q)
-      | [_] => PErr (Blame q)
+          if accepts c n then PBase (Nat.VNat n) else PErr (Blame who)
+      | [_] => PErr (Blame who)
       | _ => PErr BadOperands
       end
   end.

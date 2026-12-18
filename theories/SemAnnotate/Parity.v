@@ -1,4 +1,4 @@
-From Coq Require Import Arith.PeanoNat Lists.List Sets.Ensembles.
+From Coq Require Import Arith.PeanoNat Bool.Bool Lists.List Sets.Ensembles.
 From Common Require Import Prim.
 From SemAnnotate Require Import AAM LabeledANF.
 
@@ -15,14 +15,26 @@ Definition classify_nat (n : nat) : nat_class :=
   | S _ => if Nat.even n then PositiveEven else Odd
   end.
 
-Definition nat_rep (k : nat_class) : nat :=
-  match k with Zero => 0 | PositiveEven => 2 | Odd => 1 end.
-
 Definition class_even (k : nat_class) : bool :=
   match k with Odd => false | _ => true end.
 
 Definition class_zero (k : nat_class) : bool :=
   match k with Zero => true | _ => false end.
+
+Definition test_class (t : NatSyntax.test) (k : nat_class) : bool :=
+  match t with
+  | NatSyntax.Even => class_even k
+  | NatSyntax.Odd => negb (class_even k)
+  | NatSyntax.Zero => class_zero k
+  end.
+
+Definition add_class (k l : nat_class) : nat_class :=
+  match k, l with
+  | Zero, _ => l
+  | _, Zero => k
+  | PositiveEven, PositiveEven | Odd, Odd => PositiveEven
+  | _, _ => Odd
+  end.
 
 Lemma even_from_class n : Nat.even n = class_even (classify_nat n).
 Proof.
@@ -36,40 +48,40 @@ Proof.
   unfold classify_nat. destruct (Nat.even (S n)); reflexivity.
 Qed.
 
-Lemma classify_ext n m :
-  Nat.eqb n 0 = Nat.eqb m 0 ->
-  Nat.even n = Nat.even m ->
-  classify_nat n = classify_nat m.
+Lemma class_ext k l :
+  class_zero k = class_zero l ->
+  class_even k = class_even l ->
+  k = l.
 Proof.
-  destruct n as [|n], m as [|m]; intros Hzero Heven; try discriminate.
-  - reflexivity.
-  - unfold classify_nat. now rewrite Heven.
+  destruct k, l; intros Hzero Heven; try discriminate; reflexivity.
 Qed.
 
-Lemma classify_rep n : classify_nat (nat_rep (classify_nat n)) = classify_nat n.
-Proof. destruct (classify_nat n); reflexivity. Qed.
-
-Lemma test_by_class t n m :
-  classify_nat n = classify_nat m ->
-  NatSyntax.test_nat t n = NatSyntax.test_nat t m.
+Lemma test_class_correct t n :
+  test_class t (classify_nat n) = NatSyntax.test_nat t n.
 Proof.
-  intros H. destruct t; cbn [NatSyntax.test_nat].
-  - now rewrite !even_from_class, H.
-  - now rewrite !even_from_class, H.
-  - now rewrite !zero_from_class, H.
+  destruct t; cbn [test_class NatSyntax.test_nat].
+  - now rewrite <- even_from_class.
+  - now rewrite <- even_from_class.
+  - now rewrite <- zero_from_class.
 Qed.
 
 Lemma add_eqb_zero n m : Nat.eqb (n + m) 0 = andb (Nat.eqb n 0) (Nat.eqb m 0).
 Proof. destruct n, m; reflexivity. Qed.
 
-Lemma add_by_class n n' m m' :
-  classify_nat n = classify_nat n' ->
-  classify_nat m = classify_nat m' ->
-  classify_nat (n + m) = classify_nat (n' + m').
+Lemma class_zero_add k l :
+  class_zero (add_class k l) = andb (class_zero k) (class_zero l).
+Proof. destruct k, l; reflexivity. Qed.
+
+Lemma class_even_add k l :
+  class_even (add_class k l) = Bool.eqb (class_even k) (class_even l).
+Proof. destruct k, l; reflexivity. Qed.
+
+Lemma classify_add n m :
+  classify_nat (n + m) = add_class (classify_nat n) (classify_nat m).
 Proof.
-  intros Hn Hm. apply classify_ext.
-  - now rewrite !add_eqb_zero, !zero_from_class, Hn, Hm.
-  - now rewrite !Nat.even_add, !even_from_class, Hn, Hm.
+  apply class_ext.
+  - rewrite class_zero_add, <- !zero_from_class. apply add_eqb_zero.
+  - rewrite class_even_add, <- !even_from_class. apply Nat.even_add.
 Qed.
 
 Inductive base :=
@@ -87,62 +99,39 @@ Definition approx_pval (b : base) (v : NatSyntax.value) : Prop :=
 Lemma approx_pval_top v : approx_pval ATop v.
 Proof. now right. Qed.
 
-(* One representative per base class. Arithmetic and natural-number
-   monitors reject all non-base shapes, including boolean constructors, so
-   one closure represents them all as inputs to these operations.
-   [Some (SBase ATop)] can be any base value; [None] can also be non-base. *)
-Definition all_base_reps : list (pshape NatSyntax.value) :=
-  [SBase (NatSyntax.VNat 0); SBase (NatSyntax.VNat 2); SBase (NatSyntax.VNat 1)].
-
-Definition base_reps (b : base) : list (pshape NatSyntax.value) :=
-  match b with
-  | ANat k => [SBase (NatSyntax.VNat (nat_rep k))]
-  | ATop => all_base_reps
-  end.
-
-Definition representatives (a : option (pshape base)) : list (pshape NatSyntax.value) :=
-  match a with
-  | None => all_base_reps ++ [SFun 0]
-  | Some (SBase b) => base_reps b
-  | Some _ => [SFun 0]
-  end.
-
-Definition normalize_base (v : NatSyntax.value) : NatSyntax.value :=
-  match v with
-  | NatSyntax.VNat n => NatSyntax.VNat (nat_rep (classify_nat n))
-  end.
-
-Definition normalize_shape (s : pshape NatSyntax.value) : pshape NatSyntax.value :=
+Definition classify_shape (s : pshape NatSyntax.value) : option nat_class :=
   match s with
-  | SBase v => SBase (normalize_base v)
-  | _ => SFun 0
+  | SBase (NatSyntax.VNat n) => Some (classify_nat n)
+  | _ => None
   end.
 
-Lemma base_rep_covered b v :
-  approx_pval b v ->
-  List.In (SBase (normalize_base v)) (base_reps b).
-Proof.
-  intros [-> | ->].
-  - destruct v; left; reflexivity.
-  - destruct v as [n]; cbn [normalize_base].
-    destruct (classify_nat n); simpl; auto.
-Qed.
+Definition all_nat_classes : list (option nat_class) :=
+  [Some Zero; Some PositiveEven; Some Odd].
 
-Lemma shape_rep_covered a s :
+(* In the input shape [None] is unknown; in the returned choices [None]
+   means definitely not a natural. [SBase ATop] needs no such alternative. *)
+Definition operand_classes (a : option (pshape base)) : list (option nat_class) :=
+  match a with
+  | None => None :: all_nat_classes
+  | Some (SBase (ANat k)) => [Some k]
+  | Some (SBase ATop) => all_nat_classes
+  | Some _ => [None]
+  end.
+
+Lemma all_nat_classes_complete k : List.In (Some k) all_nat_classes.
+Proof. destruct k; [now left | right; now left | right; right; now left]. Qed.
+
+Lemma operand_classes_sound a s :
   approx_pshape approx_pval a s ->
-  List.In (normalize_shape s) (representatives a).
+  List.In (classify_shape s) (operand_classes a).
 Proof.
-  destruct a as [[b | t k | k] |].
-  - destruct s as [v | t' k' | k']; cbn [approx_pshape]; intros H; try contradiction.
-    exact (base_rep_covered b v H).
-  - destruct s; cbn [approx_pshape]; intros H; try contradiction.
-    now left.
-  - destruct s; cbn [approx_pshape]; intros H; try contradiction.
-    now left.
-  - intros _. destruct s; cbn [representatives normalize_shape]; apply in_or_app.
-    + left. now apply base_rep_covered, approx_pval_top.
-    + right. now left.
-    + right. now left.
+  destruct a as [[b | t k | k] |], s as [[n] | t' k' | k'];
+    cbn [approx_pshape classify_shape operand_classes]; intros H;
+    try contradiction; try (now left).
+  - cbn [approx_pval abstract_base] in H. destruct H as [-> | ->].
+    + now left.
+    + apply all_nat_classes_complete.
+  - right. apply all_nat_classes_complete.
 Qed.
 
 Definition abstract_out {F} (o : pout NatSyntax.value F) : pout base F :=
@@ -157,29 +146,28 @@ Lemma abstract_out_sound {F} (o : pout NatSyntax.value F) :
   approx_pout approx_pval (abstract_out o) o.
 Proof. destruct o; try reflexivity; now left. Qed.
 
-(* Evaluate on a finite set of representative tuples, then classify the
-   answers. Each client proves that normalization preserves its outcomes. *)
-Definition transfer {P F} (eval : P -> list (pshape NatSyntax.value) -> pout NatSyntax.value F)
+(* Lift direct evaluation on class tuples to a set of possible outcomes. *)
+Definition transfer {P F} (aeval : P -> list (option nat_class) -> pout base F)
     (p : P) (avs : list (option (pshape base))) : Ensemble (pout base F) :=
-  fun ao => exists reps,
-    Forall2 (fun a s => List.In s (representatives a)) avs reps /\
-    ao = abstract_out (eval p reps).
+  fun ao => exists ks,
+    Forall2 (fun a k => List.In k (operand_classes a)) avs ks /\
+    ao = aeval p ks.
 
 Lemma transfer_sound {P F}
     (eval : P -> list (pshape NatSyntax.value) -> pout NatSyntax.value F)
-    (Hnorm : forall p vs,
-      abstract_out (eval p (map normalize_shape vs)) = abstract_out (eval p vs))
+    (aeval : P -> list (option nat_class) -> pout base F)
+    (Hclass : forall p vs, aeval p (map classify_shape vs) = abstract_out (eval p vs))
     p avs vs :
   Forall2 (approx_pshape approx_pval) avs vs ->
-  exists ao, transfer eval p avs ao /\ approx_pout approx_pval ao (eval p vs).
+  exists ao, transfer aeval p avs ao /\ approx_pout approx_pval ao (eval p vs).
 Proof.
   intros H.
   exists (abstract_out (eval p vs)); split.
-  - exists (map normalize_shape vs); split.
+  - exists (map classify_shape vs); split.
     + induction H as [|a s avs vs Ha Hvs IH]; cbn [map].
       * constructor.
-      * constructor; [now apply shape_rep_covered | exact IH].
-    + symmetry. apply Hnorm.
+      * constructor; [now apply operand_classes_sound | exact IH].
+    + symmetry. apply Hclass.
   - apply abstract_out_sound.
 Qed.
 
@@ -189,21 +177,29 @@ Module NatParityParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
   Module Nat := NatPrim BT.
   Import NatParityDomain.
 
-  Lemma eval_arith_normalize p vs :
-    abstract_out (Nat.eval p (map normalize_shape vs)) =
+  Definition aeval (p : Nat.op) (ks : list (option nat_class)) : pout base Nat.error :=
+    match p, ks with
+    | Nat.Lit n, [] => PBase (ANat (classify_nat n))
+    | Nat.Test t, [Some k] => Nat.pout_of_bool (test_class t k)
+    | Nat.Add, [Some k; Some l] => PBase (ANat (add_class k l))
+    | _, _ => PErr Nat.BadNatOperands
+    end.
+
+  Lemma aeval_classify p vs :
+    aeval p (map classify_shape vs) =
     abstract_out (Nat.eval p vs).
   Proof.
     destruct p as [n | t |].
     - destruct vs; reflexivity.
     - destruct vs as [|s [|s' vs]]; try reflexivity.
       all: destruct s as [[n] | tag k | k]; try reflexivity.
-      cbn [map normalize_shape normalize_base Nat.eval abstract_out abstract_base].
-      now rewrite (test_by_class t _ _ (classify_rep n)).
+      cbn [map classify_shape aeval Nat.eval Nat.pout_of_bool abstract_out].
+      now rewrite test_class_correct.
     - destruct vs as [|s [|s' [|s'' vs]]]; try reflexivity.
       all: destruct s as [[n] | tag k | k]; try reflexivity.
       all: destruct s' as [[m] | tag' k' | k']; try reflexivity.
-      cbn [map normalize_shape normalize_base Nat.eval abstract_out abstract_base].
-      now rewrite (add_by_class _ _ _ _ (classify_rep n) (classify_rep m)).
+      cbn [map classify_shape aeval Nat.eval abstract_out abstract_base].
+      now rewrite classify_add.
   Qed.
 
   Definition signature := Nat.signature.
@@ -212,21 +208,25 @@ Module NatParityParams (BT : BOOL_TAGS) <: PRIM_PARAMS.
   Definition aptop := NatParityDomain.ATop.
   Definition approx_pval := NatParityDomain.approx_pval.
   Definition approx_pval_top := NatParityDomain.approx_pval_top.
-  Definition apsem := NatParityDomain.transfer Nat.eval.
+  Definition apsem := NatParityDomain.transfer aeval.
 
   Lemma apsem_sound p avs vs :
     Forall2 (approx_pshape approx_pval) avs vs ->
     exists o, apsem p avs o /\ approx_pout approx_pval o (@psem signature semantics p vs).
   Proof.
-    exact (NatParityDomain.transfer_sound Nat.eval eval_arith_normalize p avs vs).
+    exact (NatParityDomain.transfer_sound Nat.eval aeval aeval_classify p avs vs).
   Qed.
 
   Example even_zero_abstract :
     apsem Nat.IsEven [Some (SBase (ANat Zero))] (PConstr0 BT.tag_true).
   Proof.
-    exists [SBase (Nat.VNat 0)]; split; [|reflexivity].
+    exists [Some Zero]; split; [|reflexivity].
     constructor; [now left | constructor].
   Qed.
+
+  Example odd_plus_odd_abstract :
+    aeval Nat.Add [Some Odd; Some Odd] = PBase (ANat PositiveEven).
+  Proof. reflexivity. Qed.
 
   #[local] Existing Instance signature.
   #[local] Existing Instance semantics.

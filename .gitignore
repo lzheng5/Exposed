@@ -53,3 +53,4 @@ CoqMakefile*
 
 *~
 *tmp
+*.bundle
