@@ -6,9 +6,9 @@ Plan for extending the analysis framework in
 - abstraction over **primitive operations** (`Eprim`);
 - a general **observation framework** (generalizing today's interactions);
 
-and for three instances of the result: web assignment, an even/odd analysis,
-and blame soundness for first-order contracts. All three share one source
-language and one framework; nothing is duplicated.
+and for four instances of the result: web assignment, an even/odd analysis,
+may-alias analysis, and blame soundness for first-order contracts. All share
+one source language and one framework; nothing is duplicated.
 
 ## Goal
 
@@ -34,8 +34,8 @@ Out of scope for now (see [Later](#later)):
     (`even + odd = odd`);
   - *observations*: events at labelled sites that the client theorem is
     about, and that the store does not capture.
-- **One language, one framework.** Web assignment, even/odd and first-order
-  contracts are all instances. The language is extended once, with a generic
+- **One language, one framework.** Web assignment, even/odd, may-alias and
+  first-order contracts are all instances. The language is extended once, with a generic
   `Eprim` form; per-client content lives in the parameters.
 - **`prim` is abstract, so `exp` depends on it.** Each instance has its own
   operator type. This is handled with Section `Context` parameters in the
@@ -88,6 +88,7 @@ Out of scope for now (see [Later](#later)):
 |-----------------------|--------------------------------|-----------------|----------------------------------|
 | Web assignment        | `Empty_set`                    | none            | eliminations `(l_intro, l_elim)` |
 | Even/odd              | numerals, `add1`, …            | parity lattice  | none                             |
+| May-alias             | `Empty_set`                    | none            | none (derived query on `ai_str`) |
 | First-order contracts | numerals, arithmetic, `Lit c`, `Mon q` | exact nat/contract | failures: blame `(m, q)`         |
 
 Web assignment uses `Empty_set` rather than `unit`: `Eprim` then has no terms,
@@ -330,6 +331,40 @@ The minimum the paper needs: show how primitives are abstracted.
 Optional extension: **dead-branch elimination**, with an observation recording
 which branches of an `even?` test can be taken.
 
+## Step 3b: May-alias
+
+A client of the existing store result. It needs no primitives
+(`prim := Empty_set`) and no observation, so it does not wait for Step 2.
+
+Aliasing arises from value flow alone: arguments to parameters, results to
+`let` binders, constructor fields to `Eproj`. Values in `ai_str` already carry
+their introduction label, so the pairs are a derived query, not an observation:
+
+```
+may_alias A x y :=
+     labels(ai_str(addr x)) ∩ labels(ai_str(addr y)) ≠ ∅
+  ∨ (AVtop ∈ ai_str(addr x) ∧ escaped_or_top y)
+  ∨ (AVtop ∈ ai_str(addr y) ∧ escaped_or_top x)
+```
+
+`escaped_or_top y` means `y` holds `AVtop` or one of its labels is in
+`ai_esc`. The last two clauses are the open-world part: a context value may be
+any value we escaped, or another context value. Granularity is allocation-site
+(per `(addr, label)` under kCFA).
+
+- **Soundness.** If x and y concretely hold values with the same tag
+  `(c, l)`, then `may_alias A x y`. The useful form is the contrapositive:
+  if the query says no, the values come from different sites, hence are
+  different allocations. This needs no dynamic identity in `cbstep`: the
+  claim is about tags, and the imprecision (same-site allocations) costs
+  precision, not soundness. It is a corollary of `approx_val` plus the
+  `AVtop` / `ai_esc` handling.
+- **Only the may direction.** "Provably distinct" is the direction clients
+  need, and it comes from may-alias. Must-alias is not needed (see
+  [Later](#later)).
+- The language is pure, so aliasing is not semantically observable. The
+  theorem is about sharing of introduction sites, not about a heap.
+
 ## Step 4: First-order contracts
 
 ### Monitors
@@ -432,6 +467,20 @@ site `m` is predicted by the analysis of the component that contains `m`.
 
 Both follow from the generic observation theorem of Step 2.
 
+### Optional: monitor erasure
+
+A simple transformation on top of the blame result: if `(m, q) ∉ ai_blame A`
+for a monitor site `m` of the component (for every `q` the site can blame),
+the monitor can never fail, so replace it by its operand. This follows
+directly from the analysis. Remaining proof obligations:
+- the check is otherwise unobservable (it terminates, no effects);
+- a passing monitor copies a base operand (Step 4), so the replacement
+  changes only the introduction label, which must not matter to the
+  web assignment / interaction results of the transformed program.
+
+It only removes monitors whose operand is already known to pass. Repeated
+checks of an unrefined operand are not handled (see Later).
+
 ### Reading the result
 
 - Every monitor sits in a known component: all checks of an export's contract
@@ -470,7 +519,17 @@ Both follow from the generic observation theorem of Step 2.
   the store; easier in a forked copy.
 - An SMT-style oracle: `prove : refinement → contract → {Proved, Refuted,
   Unknown}`.
-- **Erasing monitors**: a monitor whose `(m, q)` pairs are absent from
-  `ai_blame` can be removed. This needs a separate argument that its check is
-  otherwise unobservable (it terminates and has no effects).
+- **Path-sensitive refinement / abstract counting.** After
+  `x = mon[c] y` passes, `y` itself is known to satisfy `c`, but the widened,
+  flow-insensitive store keeps `ai_str(y)` unrefined (only the fresh copy `x`
+  is refined). Fixing this also enables erasing a repeated monitor on `y`.
+  Two routes:
+  - a per-abstract-state refinement overlay (SCV's refinement of the abstract
+    heap), which gives up part of the widened store, so best in a forked copy
+    together with summarization;
+  - narrowing an address in the shared store, which is a strong update and is
+    sound only for a singleton address: abstract counting.
+  Must-alias is not a separate analysis here: it follows from counting
+  (both addresses singletons plus evidence they hold the same value), and
+  within one function body the overlay route needs neither.
 - Dead-branch elimination for even/odd (Step 3).
